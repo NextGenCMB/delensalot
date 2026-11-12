@@ -548,9 +548,11 @@ def compute_delensed_cls(
         if include_E_noise:
             # print("New module including imperfect E-mode knowledge in delensing.")
             assert qe_key == 'p_p', "include_E_noise only works with 'p_p'"
+            # E is Wiener-filtered from the data as observed at the previous iteration
+            cls_obs_true = delcls_true[-1] if delcls_true else cls_len_true
             cls_plen_fid, cls_plen_true = _compute_delensed_with_E_noise(
                 dls_unl_fid, dls_unl_true, cldd_fid, cldd_true,
-                cls_len_fid, cls_len_true, cls_unl_fid, cls_unl_true,
+                cls_len_fid, cls_len_true, cls_unl_true, cls_obs_true,
                 cls_noise_true, rho_sqd, lmin_e, lmax_e
             )
         else:
@@ -602,35 +604,39 @@ def compute_delensed_cls(
 
 def _compute_delensed_with_E_noise(
     dls_unl_fid, dls_unl_true, cldd_fid, cldd_true,
-    cls_len_fid, cls_len_true, cls_unl_fid, cls_unl_true,
+    cls_len_fid, cls_len_true, cls_unl_true, cls_obs_true,
     cls_noise_true, rho_sqd, lmin_e, lmax_e
 ):
-    """Helper function for delensing with imperfect E-mode knowledge."""
-    # E-mode correlation coefficient
+    """Delensed spectra when the B-template is built from a Wiener-filtered (noisy) E.
+
+    Matches plancklens.n0s.get_N0_iter(..., filter_E=True).
+
+    Args:
+        cls_unl_true: true unlensed spectra (the template lenses an estimate of unlensed E).
+        cls_obs_true: true CMB spectra as observed at this iteration, i.e. the delensed spectra
+            of the previous iteration (fully lensed at the first iteration).
+    """
+    # Squared correlation coefficient between the Wiener-filtered E and the unlensed E
     slic = slice(lmin_e, lmax_e + 1)
     rho_sqd_E = np.zeros(len(dls_unl_true[:, 1]))
-    rho_sqd_E[slic] = cls_len_true['ee'][slic] * utils.cli(
-        cls_len_true['ee'][slic] + cls_noise_true['ee'][slic]
+    rho_sqd_E[slic] = cls_unl_true['ee'][slic] * utils.cli(
+        cls_obs_true['ee'][slic] + cls_noise_true['ee'][slic]
     )
-    
-    # Delensed spectra
+
+    # Resolved part of the lensing: lensing by the resolved phi of the resolved E
     dls_unl_fid[:, 1] *= rho_sqd_E
     dls_unl_true[:, 1] *= rho_sqd_E
     cldd_fid_mod = cldd_fid * rho_sqd
     cldd_true_mod = cldd_true * rho_sqd
-    
-    cls_plen_fid_resolved = dls2cls(lensed_cls(dls_unl_fid, cldd_fid_mod))
-    cls_plen_true_resolved = dls2cls(lensed_cls(dls_unl_true, cldd_true_mod))
-    
-    cls_plen_fid = {
-        k: cls_len_fid[k] - (cls_plen_fid_resolved[k] - cls_unl_fid[k][:len(cls_len_fid[k])])
-        for k in cls_len_fid.keys()
-    }
-    cls_plen_true = {
-        k: cls_len_true[k] - (cls_plen_true_resolved[k] - cls_unl_true[k][:len(cls_len_true[k])])
-        for k in cls_len_true.keys()
-    }
-    
+
+    # delta_cls=True returns only the lensing-induced change (lensed minus the input spectra),
+    # so the rho_sqd_E-scaled unlensed EE is not subtracted from the delensed EE
+    delta_fid = dls2cls(lensed_cls(dls_unl_fid, cldd_fid_mod, delta_cls=True))
+    delta_true = dls2cls(lensed_cls(dls_unl_true, cldd_true_mod, delta_cls=True))
+
+    cls_plen_fid = {k: cls_len_fid[k] - delta_fid[k] for k in cls_len_fid.keys()}
+    cls_plen_true = {k: cls_len_true[k] - delta_true[k] for k in cls_len_true.keys()}
+
     return cls_plen_fid, cls_plen_true
 
 
