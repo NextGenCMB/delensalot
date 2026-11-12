@@ -14,7 +14,7 @@ from plancklens.n1 import n1 as n1_lib
 from delensalot import utils
 from delensalot.utils import read_map, cli
 # from delensalot.biases import iterbiases_clean as iterbiasesN0N1
-from delensalot.biases.iterbiases_clean import IterativeBiases
+from delensalot.biases.iterbiases_clean import IterativeBiases, compute_hash
 from delensalot.biases import rdn0_cs
 from delensalot.core import cachers
 # from delensalot.core.helper import utils_scarf
@@ -444,10 +444,12 @@ class cpp_sims_lib:
         this_mcs = np.unique(mc_sims)
 
         cacher = cachers.cacher_npy(self.cacher_param.lib_dir, verbose=verbose)
-        fn =  f'simMF_itr{itmax}_k{self.k}_{mchash(mc_sims)}'
-        if self.split is not False:
-            fn += f'_split{self.split}'
-        fn += '.fits'
+        def get_fn(mcs):
+            fn = f'simMF_itr{itmax}_k{self.k}_{mchash(mcs)}'
+            if self.split is not False:
+                fn += f'_split{self.split}'
+            return fn + '.fits'
+        fn = get_fn(mc_sims)
         if not cacher.is_cached(fn) or recache:
             print(cacher.lib_dir)
             print(fn)
@@ -469,7 +471,7 @@ class cpp_sims_lib:
                         print(f"Removing sim {simid} from MF estimate")
                         # print(Nmf)
                     mc_sims_less = np.delete(mc_sims_less, np.where(mc_sims_less==simid))
-                    fn =  f'simMF_itr{itmax}_k_{mchash(mc_sims_less)}.fits'
+                    fn = get_fn(mc_sims_less)
                     if not cacher.is_cached(fn) or recache:
                         # MF = (MF - self.get_plm(simidx, itmax, use_cache=use_cache) / Nmf) * (Nmf / (Nmf - 1.))
                         MF = (Nmf * MF - self.get_plm(simid, itmax, use_cache=use_cache)) / (Nmf - 1.)
@@ -550,7 +552,7 @@ class cpp_sims_lib:
             cls_ivfs_sepTP = cls_dot([fal_sepTP, cls_dat, fal_sepTP], ret_dict=True)
             #FIXME: For Sep TP, check if it is ok to put the TE to zero
             # for joint TP, will have to get the ivfs.get_fal here 
-            cls_ivfs_sepTP['te'] = np.zeros_like(cls_ivfs_sepTP['tt'])
+            cls_ivfs_sepTP['te'] = np.zeros_like(cls_ivfs_sepTP['ee'])
             NG, NC, NGC, NCG = nhl.get_nhl(self.k, self.k, self.cls_weights, cls_ivfs_sepTP, self.param.lmax_ivf, self.param.lmax_ivf,
                                     lmax_out=self.lmax_qlm)
             cacher.cache(fn_n0, NG)
@@ -587,10 +589,25 @@ class cpp_sims_lib:
             # resp_qe = self.get_qe_resp(resp_gradcls)
             return NG*utils.cli(resp_qe)**2, _n1*utils.cli(resp_qe)**2
 
+    def get_iterbiases(self, lmin_ivf, lib_dir):
+        """IterativeBiases instance for this param file.
+
+        The noise is the param file cls_noise_fid (beam-deconvolved noise spectra) if defined,
+        otherwise a white noise of level nlev_t, nlev_p with the param file beam.
+        Results with cls_noise_fid are cached in a subdirectory of lib_dir labelled by the noise hash.
+        """
+        cls_noise_fid = getattr(self.param, 'cls_noise_fid', None)
+        if cls_noise_fid is not None:
+            lmax = np.max(self.param.lmax_ivf)
+            lib_dir = opj(lib_dir, 'nlfid_' + compute_hash(cls_noise_fid, lmax, ['tt', 'ee', 'bb'])[:10])
+        return IterativeBiases(self.param.nlev_t, self.param.nlev_p, self.param.beam, lmin_ivf, self.param.lmax_ivf,
+                                    self.param.lmax_qlm, self.param.cls_unl, cls_noise_fid, lib_dir)
+
     def get_N0_N1_iter(self, itermax=15, version='', recache=False, normalize=True):
         """
         Wrapper for the iterbias class and get_n0n1 function
-        Returns the biased N0 N1, computed using the fiducial CMB Cls. 
+        Returns the biased N0 N1, computed using the fiducial CMB Cls.
+        The noise is the param file cls_noise_fid if defined, otherwise white noise (see get_iterbiases).
         """
         #!FIXME: Get the N0 and N1 for lmin ivf no cut
         if self.n0n1_libdir is None:
@@ -599,11 +616,10 @@ class cpp_sims_lib:
             lib_dir = self.n0n1_libdir
 
         if 'nocut' in version:
-            lmin_ivf = 0 
+            lmin_ivf = 0
         else:
             lmin_ivf = self.param.lmin_ivf
-        itbias = IterativeBiases(self.param.nlev_t, self.param.nlev_p, self.param.beam, lmin_ivf, self.param.lmax_ivf,
-                                    self.param.lmax_qlm, self.param.cls_unl, None, lib_dir)
+        itbias = self.get_iterbiases(lmin_ivf, lib_dir)
         N0_biased, N1_biased, r_gg_fid, r_gg_true = itbias.get_n0_n1(self.k, itermax, None, None, version=version, recache=recache)
         if normalize is False:
             N0_biased *= r_gg_fid**2
@@ -617,8 +633,7 @@ class cpp_sims_lib:
         else:
             lib_dir = self.n0n1_libdir
 
-        itbias = IterativeBiases(self.param.nlev_t, self.param.nlev_p, self.param.beam, self.param.lmin_ivf, self.param.lmax_ivf,
-                                        self.param.lmax_qlm, self.param.cls_unl, None, lib_dir)
+        itbias = self.get_iterbiases(self.param.lmin_ivf, lib_dir)
         cls_del, _ = itbias.get_delensed_cls(self.k, itmax, None, None)
         mf_resp = qresp_lpx.get_mf_response( self.k, nlev_t=self.param.nlev_t, beam=self.param.beam, lmax_ivf=self.param.lmax_ivf, 
             lmax_sky=self.param.cmb_unl.lmax, cls_unl=cls_del[-1], lmin_ivf=self.param._lmin_ivf[self.k],

@@ -231,7 +231,7 @@ class qlm_iterator(object):
         """
         cache_cond = (lmin_plm >= 1) and (elm_wf is None)
         if cache_cond:
-            fn_blt = 'blt_p%03d_e%03d_lmax%s'%(it, it_e, lmaxb)
+            fn_blt = 'blt_p%03d_e%03d_lmax%s_lminplm%s'%(it, it_e, lmaxb, lmin_plm)
             if dlm_mod is None:
                 pass
             else:

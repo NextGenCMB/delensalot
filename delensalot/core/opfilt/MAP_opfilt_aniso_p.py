@@ -10,7 +10,7 @@ from scipy.interpolate import UnivariateSpline as spl
 import numpy as np
 
 from lenspyx import remapping
-from lenspyx.remapping import utils_geom
+from lenspyx.remapping import utils_geom, deflection
 from lenspyx.remapping.deflection_028 import rtype, ctype
 
 from delensalot.utils import clhash, cli, read_map, timer
@@ -100,25 +100,25 @@ class alm_filter_ninv_wl(opfilt_base.alm_filter_wl):
         """Reproducing plancklens function, useful for multigrid preconditioner
         # TODO: Check if the lmax can conflict with the template lmax_marg
 
-        Note: now only degrading the unlensed lmax, corresponding to the lmax of the Ninv matrix 
-           applied  to the calc _prep in the CG problem (D^t B^t N^{-1} X^{dat})
-           while we keep the lensed lmax the same as it is the lmax for the N in the CMB maps (lensed)
-           inside N_alpha^{-1}= Y^t D^t B^t N^{-1} B D Y, where D is lensing, B the transfer function   
+        Note: both the unlensed and lensed lmax are degraded to lmax: the lensed modes above lmax are dropped
+           from N_alpha^{-1}= Y^t D^t B^t N^{-1} B D Y (D is lensing, B the transfer function), which is fine
+           for a preconditioner. The lensing is done on a Gauss-Legendre grid exact up to lmax + 512,
+           while the inverse noise is applied on the degraded healpix grid.
         """
         if nside == hp.npix2nside(len(self.n_inv[0])) and set_deflection_to_zero is False:
             return self
         else:
             print(f"MAP OPFILT ANISO P: Degrading filtered maps to nside:{nside}, lmax:{lmax}")
-            
+            lmax_len = min(self.lmax_len, lmax)
+            mmax_len = min(self.mmax_len, lmax_len)
             if set_deflection_to_zero is True:
                 print("Setting deflection to zero")
-                _ffi = deflection(utils_geom.Geom.get_healpix_geometry(nside), np.zeros(hp.Alm.getsize(lmax)), mmax, 
+                _ffi = deflection(utils_geom.Geom.get_healpix_geometry(nside), np.zeros(hp.Alm.getsize(lmax)), mmax,
                     numthreads=self.sht_threads, verbosity=0, single_prec=False, epsilon=self.ffi.epsilon)
             else:
-                print(f"Using the same deflection, rescaled to the new nside {nside}")
-                # TODO: Here I dont change the deflection lmax anymore, just the nside to match the new ninv 
-                _ffi = deflection(utils_geom.Geom.get_healpix_geometry(nside), self.ffi.dlm, mmax, 
-                    dclm=self.ffi.dclm, numthreads=self.ffi.sht_tr, 
+                print(f"Using the same deflection, on a lensing grid of lmax {lmax_len + 512}")
+                _ffi = deflection(utils_geom.Geom.get_thingauss_geometry(lmax_len + 512, 2), self.ffi.dlm, self.ffi.mmax_dlm,
+                    dclm=self.ffi.dclm, numthreads=self.ffi.sht_tr,
                     verbosity=self.ffi.verbosity, single_prec=self.ffi.single_prec, epsilon=self.ffi.epsilon)
             
             if self.template is not None:
@@ -131,9 +131,9 @@ class alm_filter_ninv_wl(opfilt_base.alm_filter_wl):
                         utils_geom.Geom.get_healpix_geometry(nside), 
                         hp.ud_grade(self.n_inv, nside, power=-2), 
                         _ffi, self.b_transf_elm, 
-                        (lmax, mmax), (self.lmax_len, self.mmax_len),
-                        self.sht_threads, self.verbose, 
-                        tpl=tpl, transf_blm = self.b_transf_b, lmin_dotop=self.lmin_dotop, wee=self.wee)
+                        (lmax, mmax), (lmax_len, mmax_len),
+                        self.sht_threads, tpl,
+                        transf_blm=self.b_transf_blm, verbose=self.verbose, lmin_dotop=self.lmin_dotop, wee=self.wee)
 
 
     def dot_op(self):
