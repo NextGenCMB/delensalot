@@ -1022,6 +1022,7 @@ class DataSource:
             obs_info (dict): observation information
             operator_info (dict): operator_info for secondaries
         """
+        sec_info, CMB_info, obs_info, operator_info, fid_info = (copy.deepcopy(x) for x in (sec_info, CMB_info, obs_info, operator_info, fid_info))
         self.fixed_secondary_seed = fixed_secondary_seed
         seccomp = {sec : [comp*2 for comp in sec_info[sec]['component']] for sec in sec_info}
 
@@ -1037,14 +1038,14 @@ class DataSource:
                 for key in ['spin', 'lm_max', 'field']:
                     if CMB_info[key] == DNaV:
                         assert 0, 'need to provide {}'.format(key)
-            self.cls_lib = Cls(fid_info=copy.copy(fid_info), seccomp=seccomp)
-            self.obs_lib = Xobs(maps=maps, geominfo=geominfo, CMB_info=copy.copy(CMB_info))
+            self.cls_lib = Cls(fid_info=copy.deepcopy(fid_info), seccomp=seccomp)
+            self.obs_lib = Xobs(maps=maps, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info))
         else:
             if flavour == 'sky':
                 assert CMB_info['space'] in ['map','alm'], "sky CMB data can only be in map or alm space"
                 assert not (contains_DNaV(obs_info)), "need to provide complete obs_info"
-                self.cls_lib = Cls(fid_info=copy.copy(fid_info), seccomp=seccomp)
-                self.sky_lib = Xsky(pri_lib=DNaV, geominfo=geominfo, CMB_info=copy.copy(CMB_info), operator_info=copy.copy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims)
+                self.cls_lib = Cls(fid_info=copy.deepcopy(fid_info), seccomp=seccomp)
+                self.sky_lib = Xsky(pri_lib=DNaV, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), operator_info=copy.deepcopy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims)
                 
                 self.libdir = self.sky_lib.CMB_info['libdir']
                 self.fns = self.sky_lib.CMB_info['fns']
@@ -1052,16 +1053,16 @@ class DataSource:
                 if any([sec['space'] != 'cl' for sec in sec_info.values()]):
                     assert not (contains_DNaV(sec_info, ignore_keys={'libdir', 'fn','scale'})), f"need to provide complete sec_info, {sec_info}"
                 assert not (contains_DNaV(obs_info, ignore_keys={'libdir', 'fns'})), f"need to provide complete obs_info, {obs_info}"
-                self.cls_lib = Cls(fid_info=copy.copy(fid_info), seccomp=seccomp)
+                self.cls_lib = Cls(fid_info=copy.deepcopy(fid_info), seccomp=seccomp)
 
-                self.pri_lib = Xpri(cls_lib=self.cls_lib, geominfo=geominfo, CMB_info=copy.copy(CMB_info), sec_info=copy.copy(sec_info))
-                self.sky_lib = Xsky(pri_lib=self.pri_lib, geominfo=geominfo, CMB_info=copy.copy(CMB_info), operator_info=copy.copy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims)
+                self.pri_lib = Xpri(cls_lib=self.cls_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), sec_info=copy.deepcopy(sec_info))
+                self.sky_lib = Xsky(pri_lib=self.pri_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), operator_info=copy.deepcopy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims)
 
             if obs_info['noise_info'].get('libdir', DNaV) == DNaV:
                 noise_lib = IsoWhiteNoise(geominfo=geominfo, noise_info=obs_info['noise_info'], libdir_suffix=libdir_suffix)
                 obs_info['noise_info'].update({'noise_lib':noise_lib})
                 self.noise_lib = noise_lib
-            self.obs_lib = Xobs(maps=DNaV, sky_lib=self.sky_lib, geominfo=geominfo, CMB_info=copy.copy(CMB_info), obs_info=obs_info)
+            self.obs_lib = Xobs(maps=DNaV, sky_lib=self.sky_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), obs_info=obs_info)
         
         self.obs_info = obs_info
         self.CMB_info = self.obs_lib.CMB_info

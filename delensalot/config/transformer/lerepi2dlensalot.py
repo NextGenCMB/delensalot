@@ -237,6 +237,7 @@ class l2base_Transformer:
     """
 
     def process_DataSource(dl, si, cf):
+        si = copy.deepcopy(si)
         analysis_secondary = filter_secondary_and_component(copy.deepcopy(cf.analysis.secondary), cf.analysis.estimator_key.split('_')[0])
         # NOTE build the order of the secondaries according to analysis.seclist_sorted, and only keep what is listed in analysis.secondary
         dl.seclist_sorted = [s for s in cf.analysis.operator_order if s in analysis_secondary.keys()]
