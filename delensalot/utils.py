@@ -259,17 +259,15 @@ def dls2cls(dls):
 
 
 def dls2cls_grad(dls):
-    """Maps CAMB output from get_lensed_gradient_cls to cls dict"""
+    """Maps CAMB output from get_lensed_gradient_cls to cls dict
+
+    CAMB columns are T∇T, E∇E, B∇B, PP⊥, T∇E, TP⊥, (∇T)², ∇T∇T (in l(l+1)/2π units).
+    Returns the gradient spectra T∇T, E∇E, B∇B, T∇E as 'tt', 'ee', 'bb', 'te'.
+    """
     assert dls.shape[1] == 8
     lmax = dls.shape[0] - 1
-    cls = {}
     refac = 2. * np.pi * cli( np.arange(lmax + 1) * np.arange(1, lmax + 2, dtype=float))
-    for i, k in enumerate(['tt', 'ee', 'bb', 'pp', 'te']): #, 'tp', 'gt2', 'gtgt']):
-        if k == 'pp':
-            cls[k] = dls[:, i]
-        else:
-            cls[k] = dls[:, i] * refac
-    return cls
+    return {k: dls[:, i] * refac for i, k in [(0, 'tt'), (1, 'ee'), (2, 'bb'), (4, 'te')]}
 
 
 def load_file(fn, lmax=None, ifield=0):

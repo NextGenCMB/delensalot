@@ -9,8 +9,9 @@ Adapted from Julien Carron's lenspec script by Louis Legrand
 
 import os
 import hashlib
+import warnings
 import pickle as pk
-from typing import Dict, List, Optional, Tuple, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import numpy as np
 from scipy.interpolate import UnivariateSpline
@@ -127,6 +128,24 @@ def apply_lmax_filter(cls_dict: ClsDict, lmax_t: int, lmax_e: int, lmax_b: int) 
     for key, lmax in filter_map.items():
         if key in cls_dict:
             cls_dict[key][lmax + 1:] = 0.0
+
+
+def cut_cmb_cls(cls_dict: ClsDict, lmin_ivf: LminType, lmax_ivf: LmaxType) -> ClsDict:
+    """
+    Copy the 'tt', 'te', 'ee', 'bb' spectra, zeroed outside the CMB multipole range.
+
+    Args:
+        cls_dict: Dictionary of CMB power spectra.
+        lmin_ivf: Minimum multipole(s).
+        lmax_ivf: Maximum multipole(s).
+
+    Returns:
+        Dictionary with the cut 'tt', 'te', 'ee', 'bb' spectra.
+    """
+    cut = {k: np.copy(cls_dict[k]) for k in ['tt', 'te', 'ee', 'bb']}
+    apply_lmin_filter(cut, *parse_lmin(lmin_ivf))
+    apply_lmax_filter(cut, *parse_lmax(lmax_ivf))
+    return cut
 
 
 def build_noise_cls(
@@ -265,14 +284,9 @@ def compute_filter_cls(
     apply_lmax_filter(dat_cls, lmax_t, lmax_e, lmax_b)
     
     # QE weights and response functions
-    qe_weights = {k: np.copy(cls_cmb_filt[k]) for k in ['tt', 'te', 'ee', 'bb']} # cls_w
-    response_cls = {k: np.copy(cls_cmb_dat[k]) for k in ['tt', 'te', 'ee', 'bb']} # cls_f
-    
-    apply_lmin_filter(qe_weights, lmin_t, lmin_e, lmin_b)
-    apply_lmin_filter(response_cls, lmin_t, lmin_e, lmin_b)
-    apply_lmax_filter(qe_weights, lmax_t, lmax_e, lmax_b)
-    apply_lmax_filter(response_cls, lmax_t, lmax_e, lmax_b)
-    
+    qe_weights = cut_cmb_cls(cls_cmb_filt, lmin_ivf, lmax_ivf)  # cls_w
+    response_cls = cut_cmb_cls(cls_cmb_dat, lmin_ivf, lmax_ivf)  # cls_f
+
     return fals, dat_cls, qe_weights, response_cls
 
 
@@ -406,10 +420,12 @@ def compute_n0_n1(
     lmin_box: int = 50,
     lmax_box: int = 5000,
     return_n1_matrix: bool = False,
+    cls_resp_filt: Optional[ClsDict] = None,
+    cls_resp_dat: Optional[ClsDict] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Compute N0 and N1 biases for the quadratic estimator.
-    
+
     Args:
         qe_key: Estimator key ('ptt', 'p_p', or 'p').
         cls_cmb_filt: Fiducial CMB spectra for filtering.
@@ -420,23 +436,35 @@ def compute_n0_n1(
         lmax_ivf: Maximum multipole(s).
         lmax_qlm: Maximum lensing multipole.
         return_n1_matrix: If True, also return N1 matrix.
-    
+        cls_resp_filt: CMB spectra entering the fiducial response, e.g. gradient-lensed spectra.
+            Defaults to cls_cmb_filt.
+        cls_resp_dat: CMB spectra entering the true response and the N1 response spectra,
+            e.g. gradient-lensed spectra. Defaults to cls_cmb_dat.
+
     Returns:
         Tuple of (N0, N1, response_fid, response_true).
         If return_n1_matrix=True, adds (n1_Ls, n1_matrix).
-    
+
     Note:
         N0 and N1 are normalized by the fiducial response.
     """
     lmax = max(parse_lmax(lmax_ivf))
-    
+
     # Get filter spectra
     fals, dat_cls, cls_w, cls_f = compute_filter_cls(
         qe_key, cls_cmb_filt, cls_cmb_dat,
         cls_noise_filt, cls_noise_dat,
         lmin_ivf, lmax_ivf
     )
-    
+
+    # Spectra entering the lensing response (lensed spectra unless given, e.g. gradient-lensed)
+    if cls_resp_filt is None:
+        cls_resp_filt = cls_cmb_filt
+    if cls_resp_dat is None:
+        cls_resp_dat = cls_cmb_dat
+    else:
+        cls_f = cut_cmb_cls(cls_resp_dat, lmin_ivf, lmax_ivf)
+
     # Compute inverse-variance filtered spectra
     cls_ivfs_arr = utils.cls_dot([fals, dat_cls, fals])
     cls_ivfs = {}
@@ -449,11 +477,11 @@ def compute_n0_n1(
     n_gg = compute_n0(qe_key, cls_w, cls_ivfs, lmax, lmax_qlm)
     
     # Compute responses
-    r_gg_fid = compute_response(qe_key, lmax, cls_w, cls_cmb_filt, fals, lmax_qlm)
-    if cls_cmb_dat is cls_cmb_filt:
+    r_gg_fid = compute_response(qe_key, lmax, cls_w, cls_resp_filt, fals, lmax_qlm)
+    if cls_resp_dat is cls_resp_filt:
         r_gg_true = r_gg_fid
     else:
-        r_gg_true = compute_response(qe_key, lmax, cls_w, cls_cmb_dat, fals, lmax_qlm)
+        r_gg_true = compute_response(qe_key, lmax, cls_w, cls_resp_dat, fals, lmax_qlm)
     
     # Normalize N0 by fiducial response
     N0 = n_gg * utils.cli(r_gg_fid ** 2)
@@ -489,13 +517,14 @@ def compute_delensed_cls(
     include_E_noise: bool = False,
     lmin_box: int = 50,
     lmax_box: int = 5000,
+    grad_cls: Optional[Callable[[np.ndarray], ClsDict]] = None,
 ) -> Tuple[List[ClsDict], List[ClsDict]]:
     """
     Compute iteratively delensed power spectra.
-    
+
     At each iteration, estimates the residual lensing after subtracting
     the reconstructed lensing field.
-    
+
     Args:
         qe_key: Estimator key ('ptt', 'p_p', or 'p').
         itermax: Number of iterations (0 = QE only).
@@ -508,7 +537,10 @@ def compute_delensed_cls(
         lmax_qlm: Maximum lensing multipole.
         include_n1: Include N1 in iterations.
         include_E_noise: Include imperfect E-mode knowledge.
-    
+        grad_cls: Maps the residual lensing spectrum C_L^pp of an iteration to gradient-lensed CMB spectra.
+            If given, these replace the partially delensed spectra in the response (hence in the N0 setting
+            the next iteration's delensing efficiency) and as N1 response spectra.
+
     Returns:
         Tuple of (fiducial_delensed_cls_list, true_delensed_cls_list).
     """
@@ -576,17 +608,20 @@ def compute_delensed_cls(
                 if np.any(cls_ivfs_arr[i, j + i]):
                     cls_ivfs[a + b] = cls_ivfs_arr[i, j + i]
         
+        # Residual lensing power to output
+        cldd_true_residual = cldd_true * (1.0 - rho_sqd)
+        cldd_fid_residual = cldd_fid * (1.0 - rho_sqd)
+
+        cls_plen_true['pp'] = cldd_true_residual * utils.cli(ell_prefactor(len(cldd_true) - 1))
+        cls_plen_fid['pp'] = cldd_fid_residual * utils.cli(ell_prefactor(len(cldd_fid) - 1))
+
+        if grad_cls is not None:
+            cls_f = cut_cmb_cls(grad_cls(cls_plen_true['pp']), lmin_ivf, lmax_ivf)
+
         n_gg = compute_n0(qe_key, cls_w, cls_ivfs, lmax, lmax_qlm)
         r_gg_true = compute_response(qe_key, lmax, cls_w, cls_f, fal, lmax_qlm)
         N0_unbiased = n_gg * utils.cli(r_gg_true ** 2)
-        
-        # Residual lensing power to output
-        cldd_true_residual = cldd_true * (1.0 - rho_sqd) 
-        cldd_fid_residual = cldd_fid * (1.0 - rho_sqd)
-        
-        cls_plen_true['pp'] = cldd_true_residual * utils.cli(ell_prefactor(len(cldd_true) - 1))
-        cls_plen_fid['pp'] = cldd_fid_residual * utils.cli(ell_prefactor(len(cldd_fid) - 1))
-        
+
         # Compute N1 if requested
         if include_n1:
             N1_unbiased = compute_n1(
@@ -662,8 +697,13 @@ class IterativeBiases:
         cls_noise_fid: Fiducial noise spectra (optional).
         lib_dir: Directory for caching results (optional).
         verbose: Print progress information.
-        use_grad_cls: Use gradient lensed spectra from CAMB.
-    
+        use_grad_cls: Use the gradient-lensed spectra (arXiv:1101.2234) of the (partially delensed) CMB
+            in the responses normalising N0 and N1, and as N1 response spectra. They are computed with CAMB
+            from plancklens' FFP10_wdipole_params.ini: the unlensed CMB is CAMB's FFP10 one, the lensing
+            spectrum is the residual one. By default they enter at the last iteration only, and the delensing
+            efficiencies within the iterations use lensed-spectra responses; add 'wG' to the version to use
+            them at every iteration.
+
     Example:
         >>> biases = IterativeBiases(
         ...     nlev_t=1.0, nlev_p=1.4, beam_fwhm=1.0,
@@ -761,7 +801,19 @@ class IterativeBiases:
         
         pars = camb.read_ini(ini_file)
         self._camb_results = camb.get_results(pars)
-    
+        self._check_camb_cosmology(self.cls_unl_fid, 'cls_unl_fid')
+
+    def _check_camb_cosmology(self, cls_unl: ClsDict, label: str, rtol: float = 1e-2) -> None:
+        """Warn if cls_unl differs from the CAMB unlensed CMB that enters the gradient spectra."""
+        cls_camb = self._camb_results.get_unlensed_scalar_cls(CMB_unit='muK', raw_cl=True)
+        lmax = min(max(parse_lmax(self.config[4])), len(cls_unl['tt']) - 1, cls_camb.shape[0] - 1)
+        sl = slice(30, lmax + 1)  # skips the reionisation-bump trough of EE, where relative differences are large
+        for i, k in [(0, 'tt'), (1, 'ee')]:
+            dev = np.max(np.abs(cls_camb[sl, i] * utils.cli(cls_unl[k][sl]) - 1.))
+            if dev > rtol:
+                warnings.warn(f"use_grad_cls: {label}['{k}'] differs by up to {dev:.1%} (l <= {lmax}) from the "
+                              "CAMB FFP10 unlensed spectrum the gradient spectra are computed with")
+
     def _get_hash_dict(self) -> dict:
         """Get dictionary for hash verification."""
         return {
@@ -820,15 +872,18 @@ class IterativeBiases:
             qe_key, itrmax, cls_unl_true, cls_noise_true, version=version
         )
         
-        # Compute gradient spectra if needed
+        # Gradient spectra entering the responses (None unless use_grad_cls)
+        if self.use_grad_cls and cls_unl_true is not self.cls_unl_fid:
+            self._check_camb_cosmology(cls_unl_true, 'cls_unl_true')
         grad_fid, grad_true = self._compute_grad_cls(delcls_fid[-1], delcls_true[-1])
-        
+
         # Compute N0 and N1
         N0, N1, r_fid, r_true = compute_n0_n1(
             qe_key, delcls_fid[-1], delcls_true[-1],
             self.cls_noise_fid, cls_noise_true,
-            lmin_ivf, lmax_ivf, lmax_qlm, 
+            lmin_ivf, lmax_ivf, lmax_qlm,
             lmin_box=self.lmin_box, lmax_box=self.lmax_box,
+            cls_resp_filt=grad_fid, cls_resp_dat=grad_true,
         )
         
         # Cache and return
@@ -854,13 +909,17 @@ class IterativeBiases:
             itrmax: Maximum iteration.
             cls_unl_true: True unlensed spectra.
             cls_noise_true: True noise spectra.
-            version: wN1 includes N1 in all iterations; wE includes imperfect knowledge of E in iterations
+            version: wN1 includes N1 in all iterations; wE includes imperfect knowledge of E in iterations;
+                wG uses gradient-lensed spectra in the responses of all iterations (requires use_grad_cls)
             filename: Cache filename.
             recache: Force recomputation.
-        
+
         Returns:
             Tuple of (fiducial_delcls, true_delcls) lists.
         """
+        include_grad = 'wG' in version
+        if include_grad and not self.use_grad_cls:
+            raise ValueError("version 'wG' (gradient spectra in the iterations) requires use_grad_cls=True")
         _, _, _, lmin_ivf, lmax_ivf, lmax_qlm = self.config
         lmax = max(parse_lmax(lmax_ivf))
         
@@ -897,6 +956,7 @@ class IterativeBiases:
             include_E_noise=include_E,
             lmin_box=self.lmin_box,
             lmax_box=self.lmax_box,
+            grad_cls=(lambda clpp: self._grad_cls({'pp': clpp})) if include_grad else None,
         )
         
         # Cache
@@ -919,12 +979,12 @@ class IterativeBiases:
         
         # Check if using reference (fiducial) spectra
         if cls_noise_true is self.cls_noise_fid and cls_unl_true is self.cls_unl_fid:
-            return f"n0n1_ref_{qe_key}_it{itrmax}"
-        
-        hash_noise = compute_hash(cls_noise_true, lmax, ['tt', 'ee', 'bb'])
-        hash_unl = compute_hash(cls_unl_true, 6000, ['tt', 'te', 'ee', 'pp'])
-        filename = f"n0n1_{qe_key}_it{itrmax}_{hash_noise}{hash_unl}"
-        
+            filename = f"n0n1_ref_{qe_key}_it{itrmax}"
+        else:
+            hash_noise = compute_hash(cls_noise_true, lmax, ['tt', 'ee', 'bb'])
+            hash_unl = compute_hash(cls_unl_true, 6000, ['tt', 'te', 'ee', 'pp'])
+            filename = f"n0n1_{qe_key}_it{itrmax}_{hash_noise}{hash_unl}"
+
         if version:
             filename = f"v{version}_{filename}"
         if self.use_grad_cls:
@@ -940,15 +1000,17 @@ class IterativeBiases:
         """Compute gradient lensed spectra if enabled."""
         if not self.use_grad_cls:
             return None, None
-        
-        dls_fid, cldd_fid = cls2dls(cls_fid)
-        dls_true, cldd_true = cls2dls(cls_true)
-        
-        grad_fid = dls2cls_grad(
-            self._camb_results.get_lensed_gradient_cls(CMB_unit='muK', clpp=cldd_fid)
-        )
-        grad_true = dls2cls_grad(
-            self._camb_results.get_lensed_gradient_cls(CMB_unit='muK', clpp=cldd_true)
-        )
-        
-        return grad_fid, grad_true
+        grad_fid = self._grad_cls(cls_fid)
+        if np.array_equal(cls_fid['pp'], cls_true['pp']):
+            return grad_fid, grad_fid  # same residual lensing, hence same gradient spectra
+        return grad_fid, self._grad_cls(cls_true)
+
+    def _grad_cls(self, cls_del: ClsDict) -> ClsDict:
+        """Gradient-lensed spectra of CAMB's unlensed CMB, lensed by the spectrum cls_del['pp']."""
+        _, cldd = cls2dls(cls_del)
+        clpp = np.zeros(max(self._camb_results.Params.max_l + 1, len(cldd)))  # CAMB wants clpp up to max_l
+        clpp[:len(cldd)] = cldd
+        grad = dls2cls_grad(self._camb_results.get_lensed_gradient_cls(CMB_unit='muK', clpp=clpp))
+        lmax_ivf = max(parse_lmax(self.config[4]))
+        assert len(grad['tt']) > lmax_ivf, f"gradient spectra stop at l={len(grad['tt']) - 1} < lmax_ivf={lmax_ivf}"
+        return grad
