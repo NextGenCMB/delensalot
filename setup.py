@@ -39,6 +39,14 @@ setuptools.setup(
         'lenspyx',
         'plancklens',
     ],
+    extras_require={
+        # N0/N1 bias tools (delensalot.biases, delensalot.utility.cpp_sims): pip install "delensalot[biases]"
+        'biases': [
+            'camb',
+            'lensitbiases @ git+https://github.com/NextGenCMB/lensitbiases.git',
+            'matplotlib',
+        ],
+    },
     long_description=long_description,
     long_description_content_type='text/markdown',
 )
