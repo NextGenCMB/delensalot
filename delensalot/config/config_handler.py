@@ -16,7 +16,9 @@ log = logging.getLogger(__name__)
 from delensalot.core import mpi
 from delensalot.core.mpi import check_MPI
 
+
 from delensalot.config import safelist
+from delensalot.config.config_manager import set_config
 from delensalot.config.visitor import transform, transform3d
 from delensalot.config.transformer.lerepi2dlensalot import l2delensalotjob_Transformer, get_TEMP_dir
 
@@ -45,6 +47,7 @@ class ConfigHandler():
     def __init__(self, parser, config=None, key=None):
         sorted_joblist = ['generate_sim', 'QE_lensrec', 'MAP_lensrec', 'analyse_phi', 'delens']
         self.config = config if config is not None else load_config(parser.config_file, 'configfile')
+        set_config(self.config)
         if config is not None:
             parser.config_file = self.config.config_fn
         if key is not None:

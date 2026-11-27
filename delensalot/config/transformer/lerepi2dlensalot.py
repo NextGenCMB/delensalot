@@ -25,7 +25,6 @@ from delensalot.core.MAP.filter import Filter_3d as Filter
 from delensalot.core.MAP.handler import Likelihood, Minimizer
 from delensalot.core.MAP.gradient import Gradient, BirefringenceGradientSub, LensingGradientSub, GradSub
 
-from delensalot.config.config_manager import set_config
 from delensalot.config.config_helper import PLANCKLENS_keys, generate_plancklenskeys, filter_secondary_and_component
 from delensalot.config.metamodel import DEFAULT_NotAValue as DNaV
 from delensalot.config.metamodel.delensalot_mm import DELENSALOT_Concept
@@ -287,7 +286,6 @@ class l2base_Transformer:
             if clmod_tags:
                 si.libdir_suffix += "_" + "_".join(clmod_tags)
         si.fixed_secondary_seed = getattr(cf.data_source, 'fixed_secondary_seed', None)
-        set_config(cf)
         dl.data_source = DataSource(**si.__dict__)
 
     def process_Analysis(dl, an, cf):
@@ -492,7 +490,6 @@ class l2delensalotjob_Transformer(l2base_Transformer):
         def extract():
             dl = DELENSALOT_Concept()
             process_all_components(dl, cf)
-
             QE_scheduler = self.build_QE_lensrec(cf)
             QE_searchs = QE_scheduler.QE_searchs
             data_container = self.build_datacontainer(cf)
@@ -507,8 +504,6 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 {"transferfunction": dl.transferfunction, "lm_max": dl.lm_max_sky, "data_key": dl.data_key}
             )
             add_op = operator.Add({})
-
-            set_config(dl)
 
             SecondaryRegistry.register("lensing", _op_builder_lensing, _grad_builder_lensing)
             SecondaryRegistry.register("birefringence", _op_builder_bire, _grad_builder_bire)
@@ -589,7 +584,6 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 "MAP_minimizer": MAP_minimizer,
             }
 
-            set_config(dl)
             return MAP_job_desc
 
         return MAPScheduler(**extract())

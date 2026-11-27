@@ -1,9 +1,25 @@
 # config_manager.py
-_global_config = None  # Starts uninitialized
+from dataclasses import dataclass
 
-def set_config(config_instance):
+@dataclass(frozen=True)
+class Bands:
+    lm_max_sky: tuple
+    lm_max_pri: tuple
+    LM_max: tuple
+    noisemodel_geominfo: tuple
+
+    @classmethod
+    def from_model(cls, cf):
+        return cls(lm_max_sky=tuple(cf.analysis.lm_max_sky),
+                   lm_max_pri=tuple(cf.analysis.lm_max_pri),
+                   LM_max=tuple(cf.analysis.LM_max),
+                   noisemodel_geominfo=cf.noisemodel.geominfo)
+
+_global_config = None
+
+def set_config(cf):
     global _global_config
-    _global_config = config_instance
+    _global_config = Bands.from_model(cf)
 
 def get_config():
     if _global_config is None:

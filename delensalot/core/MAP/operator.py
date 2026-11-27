@@ -33,8 +33,7 @@ class Operator:
         # NOTE the config singleton holds either a DELENSALOT_Model (bands under .analysis)
         # or a flattened DELENSALOT_Concept, depending on where in the build we are.
         config = get_config()
-        src = getattr(config, 'analysis', config)
-        lmax_geom = lmax_geom or (max(src.lm_max_sky[0], src.lm_max_pri[0], src.LM_max[0]) + 1000)
+        lmax_geom = lmax_geom or (max(config.lm_max_sky[0], config.lm_max_pri[0], config.LM_max[0]) + 1000)
         self.lenjob_geomlib = get_geom(('thingauss', {'lmax': lmax_geom, 'smax': 3}))
         thtbounds = (np.arccos(zbounds[1]), np.arccos(zbounds[0]))
         self.field_cacher = cachers.cacher_npy(libdir)

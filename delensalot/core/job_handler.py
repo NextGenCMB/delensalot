@@ -281,8 +281,21 @@ class DataContainer:
                 self.obs_lib = self.data_source.obs_lib
 
                 # NOTE dumping data_source info to readme
-                config = get_config()
-                np.savetxt(self.data_source.obs_lib.CMB_info['libdir'] + '/README_simulation_info.txt', np.array([str(config.data_source.__dict__).replace(" '", "\n'")]), fmt="%s")
+                # config = get_config()
+                ds = self.data_source
+                info = {
+                    'flavour': ds.flavour,
+                    'libdir_suffix': ds.libdir_suffix,
+                    'fixed_secondary_seed': ds.fixed_secondary_seed,
+                    'geominfo': ds.geominfo,
+                    'operator_order': ds.operator_order,
+                    'sec_info': ds.sec_info,
+                    'operator_info': ds.operator_info,
+                    'CMB_info': ds.CMB_info,
+                    'obs_info': {k: v for k, v in ds.obs_info.items() if k != 'noise_info'},
+                    'noise_info': {k: v for k, v in ds.obs_info['noise_info'].items() if k != 'noise_lib'},
+                }
+                np.savetxt(ds.obs_lib.CMB_info['libdir'] + '/README_simulation_info.txt', np.array([str(info).replace(" '", "\n'")]), fmt="%s")
 
 
     def _postrun_sky(self):
@@ -313,8 +326,8 @@ class DataContainer:
         return self.data_source.get_sim_pri(idx=idx, space=space, field=field, spin=spin)
     
     def get_sim_obs(self, idx, space, field, spin, lm_max=None):
-        config = get_config()
-        lm_max = lm_max or config.lm_max_sky
+        # config = get_config()
+        lm_max = lm_max or self.lm_max_sky
         if self.sky_coverage == 'full':
             assert space == 'alm', "'full' sky_coverage only works for space = alm"
             return  alm_copy_nd(self.data_source.get_sim_obs(idx=idx, space=space, field=field, spin=spin), None, lm_max)
