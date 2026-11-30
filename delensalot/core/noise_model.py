@@ -1,3 +1,8 @@
+import numpy as np
+import healpy as hp
+from delensalot.utils import read_map
+
+
 class NoiseModel:
     """White noise model in plancklens ninv conventions, footprint included.
 
@@ -21,6 +26,9 @@ class NoiseModel:
         self.rhits_fn = rhits_fn
         self.niv_maps = niv_maps
         self._sums = {}
+        if rhits_fn is not None:
+            # NOTE convention: N^-1 propto rhits / max(rhits). Until all inputs follow it, require max = 1.
+            assert np.isclose(np.max(read_map(rhits_fn)), 1.), "rhits must be normalised to max = 1"
 
     @property
     def footprint(self):
