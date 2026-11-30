@@ -13,7 +13,7 @@ from plancklens.n1 import n1 as n1_lib
 
 from delensalot import utils
 from delensalot.utils import read_map, cli
-from delensalot.biases.iterbiases_clean import IterativeBiases, compute_hash
+from delensalot.biases.iterative_biases import IterativeBiases, compute_hash
 from delensalot.biases import rdn0_cs
 from delensalot.core import cachers
 # from delensalot.core.helper import utils_scarf

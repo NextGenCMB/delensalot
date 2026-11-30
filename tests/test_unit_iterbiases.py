@@ -1,6 +1,6 @@
-"""unit test: iterative biases (delensalot.biases.iterbiases_clean) against plancklens.
+"""unit test: iterative biases (delensalot.biases.iterative_biases) against plancklens.
 
-iterbiases_clean extends plancklens.n0s.get_N0_iter with N1 inside the iterations. With N1
+iterative_biases extends plancklens.n0s.get_N0_iter with N1 inside the iterations. With N1
 switched off, the delensed spectra and N0s at every iteration must match plancklens to
 numerical precision, with and without imperfect E-mode knowledge in the delensing template.
 
@@ -17,7 +17,7 @@ import numpy as np
 import plancklens
 from plancklens import n0s, utils as pl_utils
 
-from delensalot.biases import iterbiases_clean as ib
+from delensalot.biases import iterative_biases as ib
 
 NLEV_T = 1.0
 NLEV_P = np.sqrt(2.0)
@@ -59,7 +59,7 @@ class VsPlancklens(unittest.TestCase):
         )
         sl = slice(2, LMAX_IVF + 1)
         # With filter_E, plancklens returns the resolved lensing power rho^2 Cpp as 'pp' (its cldd is
-        # rescaled in place), whereas iterbiases_clean returns the residual (1 - rho^2) Cpp, as without
+        # rescaled in place), whereas iterative_biases returns the residual (1 - rho^2) Cpp, as without
         # filter_E. The residual is what N1 needs, so 'pp' is not compared in that case.
         keys = ["tt", "ee", "bb", "te"] + ([] if filter_E else ["pp"])
         for it in range(ITERMAX + 1):
@@ -97,7 +97,7 @@ class GradClsResponse(unittest.TestCase):
         path = os.path.join(os.path.dirname(plancklens.__file__), "data", "cls")
         cls.cls_unl = pl_utils.camb_clfile(os.path.join(path, "FFP10_wdipole_lenspotentialCls.dat"))
         cls.cls_grad = pl_utils.camb_clfile(os.path.join(path, "FFP10_wdipole_gradlensedCls.dat"))
-        cls.cls_len = ib.compute_lensed_cls(cls.cls_unl)  # as iterbiases_clean builds them at iteration 0
+        cls.cls_len = ib.compute_lensed_cls(cls.cls_unl)  # as iterative_biases builds them at iteration 0
         cls.cls_len["pp"] = cls.cls_unl["pp"]
         cls.noise = ib.build_noise_cls(NLEV_T, NLEV_P, BEAM_FWHM, LMAX_IVF, LMIN_IVF, LMIN_IVF, LMIN_IVF)
 
