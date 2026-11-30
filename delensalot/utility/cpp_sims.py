@@ -93,19 +93,19 @@ class cpp_sims_lib:
         self.cls_grad = self.param.cls_grad
         self.cpp_fid = self.param.cls_unl['pp']
 
+        # qcls_ss (for get_mcn0_qe) is None if the param file does not define it for this qe_version
         if 'nocut' in qe_version:
             self.ivfs = self.param.ivfs_nocut
             self.qlms_dd = self.param.qlms_dd_nocut
+            self.qcls_ss = getattr(self.param, 'qcls_ss_nocut', None)
         elif 'qeinh' in qe_version:
             self.ivfs = self.param.ivfs_nocut_inh
             self.qlms_dd = self.param.qlms_dd_nocut_inh
+            self.qcls_ss = getattr(self.param, 'qcls_ss_nocut_inh', None)
         else:
             self.ivfs = self.param.ivfs
-            try:
-                self.qcls_ss = self.param.qcls_ss
-            except AttributeError:
-                self.qcls_ss = None
             self.qlms_dd = self.param.qlms_dd
+            self.qcls_ss = getattr(self.param, 'qcls_ss', None)
         
         self._semi_rdn0 = None
         self.n0n1_libdir = n0n1_libdir
@@ -115,13 +115,22 @@ class cpp_sims_lib:
             self.qlms_dd = self.param.qlms_dd_dict[f'{i}{j}']
 
     def libdir_sim(self, simidx):
-        lmax_unl = self.param.lmax_cmb_unl
-        return self.param.libdir_iterators(self.k, simidx, self.version, self.qe_version, self.tol, self.eps, lmax_unl=lmax_unl,  split=self.split)
+        """Iterator directory of sim simidx: param.libdir_iterators(k, simidx, version, qe_version=, tol=, eps=, ...).
+
+        qe_version, tol and eps are passed by name, so that param files whose libdir_iterators has no
+        qe_version argument (but takes **kwargs) work too; they then ignore qe_version.
+        """
+        return self.param.libdir_iterators(self.k, simidx, self.version, qe_version=self.qe_version, tol=self.tol,
+                                           eps=self.eps, lmax_unl=self.param.lmax_cmb_unl, split=self.split)
 
     def get_itlib_sim(self, simidx, tol=None, eps=None):
-        if tol is None: tol = self.tol 
-        if eps is None: eps = self.eps
-        return self.param.get_itlib(self.k, simidx, self.version, self.qe_version, tol=tol, epsilon=eps, split=self.split)
+        """Iterator of sim simidx: param.get_itlib(k, simidx, version, qe_version=, tol=, epsilon=).
+
+        split is passed only if set, as param files without splits do not take it.
+        """
+        kwargs = {} if self.split is False else {'split': self.split}
+        return self.param.get_itlib(self.k, simidx, self.version, qe_version=self.qe_version,
+                                    tol=self.tol if tol is None else tol, epsilon=self.eps if eps is None else eps, **kwargs)
 
     def cacher_sim(self, simidx):
         if self.cache_in_home is False:
@@ -264,12 +273,14 @@ class cpp_sims_lib:
                 mf_sims: provides the index of sims to estimate the MF
 
         """
-        fn_cpp_it = 'cpp_it_{}'.format(itr) + sub_mf*"_submf" + sub_mf*splitMF*"_split_mf"
+        fn_cpp_it = 'cpp_it_{}'.format(itr)
+        if sub_mf:
+            assert mf_sims is not None, "Please provide mf_sims"
+            fn_cpp_it += "_submf" + splitMF * "_split_mf" + '_' + mchash(mf_sims)
         cacher = self.cacher_sim(simidx)
         if not cacher.is_cached(fn_cpp_it) or recache == True:
             plm = self.get_plm(simidx, itr)
             if sub_mf:
-                assert mf_sims is not None, "Please provide mf_sims"
                 if splitMF:
                     mf_sims_1 = mf_sims[::2]
                     mf_sims_2 =  mf_sims[1::2]
@@ -312,17 +323,16 @@ class cpp_sims_lib:
         
         if not cacher.is_cached(fn_cpp_qe) or recache:
             plmqe = self.get_plm_qe(simidx, verbose=verbose, recache=recache)
-            if mc_sims_mf is None:
-                mc_sims_mf = self.param.mc_sims_mf_it0
             # QE mean-field
             if splitMF:
-                mf_sims_1 =  np.unique(mc_sims_mf[::2])
-                mf_sims_2 =  np.unique(mc_sims_mf[1::2])
+                mcs = self.param.mc_sims_mf_it0 if mc_sims_mf is None else mc_sims_mf
+                mf_sims_1 =  np.unique(mcs[::2])
+                mf_sims_2 =  np.unique(mcs[1::2])
                 mf0_1 = self.get_mf0(simidx, mf_sims=mf_sims_1, verbose=verbose)
                 mf0_2 = self.get_mf0(simidx, mf_sims=mf_sims_2, verbose=verbose)
                 cppqe = self.get_cl(plmqe - mf0_1, plmqe - mf0_2)
             else:
-                mf0 = self.get_mf0(simidx)
+                mf0 = self.get_mf0(simidx, mf_sims=mc_sims_mf, verbose=verbose)  # None: default sims of get_mf0
                 plmqe -= mf0  # MF-subtracted unnormalized QE
                 cppqe = self.get_cl(plmqe)
             cacher.cache(fn_cpp_qe, cppqe)
@@ -554,6 +564,11 @@ class cpp_sims_lib:
         return N0_biased, N1_biased, r_gg_fid, r_gg_true
 
     def get_mf_resp_del(self, itmax=15):
+        """Mean-field response of the estimator after itmax iterations (lenspyx.qest.qresp.get_mf_response).
+
+        Uses the partially delensed CMB spectra of get_iterbiases, and the inverse of its noise spectra, which
+        carry the lmin_ivf cut of each field (get_mf_response itself takes a single lmin_ivf).
+        """
         from lenspyx.qest import qresp as qresp_lpx  # not in all lenspyx versions (e.g. 2.0.52)
         if self.n0n1_libdir is None:
             lib_dir = opj(self.TEMP, 'del_cls')
@@ -562,11 +577,15 @@ class cpp_sims_lib:
 
         itbias = self.get_iterbiases(self.param.lmin_ivf, lib_dir)
         cls_del, _ = itbias.get_delensed_cls(self.k, itmax, None, None)
-        mf_resp = qresp_lpx.get_mf_response( self.k, nlev_t=self.param.nlev_t, beam=self.param.beam, lmax_ivf=self.param.lmax_ivf, 
-            lmax_sky=self.param.cmb_unl.lmax, cls_unl=cls_del[-1], lmin_ivf=self.param._lmin_ivf[self.k],
-            lmax_qlm=self.param.lmax_qlm)[0]
-        
-        return mf_resp
+        lmax_sky = self.param.lmax_cmb_unl
+        inoise_cls = {}
+        for spec, cl in itbias.cls_noise_fid.items():
+            inoise_cls[spec] = np.zeros(lmax_sky + 1)
+            n = min(len(cl), lmax_sky + 1)
+            inoise_cls[spec][:n] = utils.cli(cl[:n])
+        return qresp_lpx.get_mf_response(self.k, nlev_t=self.param.nlev_t, beam=self.param.beam,
+                                         lmax_ivf=int(np.max(self.param.lmax_ivf)), lmax_sky=lmax_sky, cls_unl=cls_del[-1],
+                                         inoise_cls=inoise_cls, lmax_qlm=self.param.lmax_qlm)[0]
 
     def get_wf_fid(self, itermax=15, version=''):
         r"""Fiducial iterative Wiener filter.
@@ -589,18 +608,20 @@ class cpp_sims_lib:
         :math:`\hat \mathcal{W} = \frac{C_L{\phi^{\rm MAP} \phi{\rm in}}}{C_L{\phi^{\rm in} \phi{\rm in}}}`
         
         """
-        fn = 'wf_sim_it{}'.format(itr) if mf is False else 'wf_sim_it{}_mfsub'.format(itr)
+        fn = 'wf_sim_it{}'.format(itr)
+        if mf:
+            assert mc_sims is not None, "Please provide mc_sims"
+            fn += '_mfsub_' + mchash(mc_sims)
         cacher = self.cacher_sim(simidx)
         if not cacher.is_cached(fn) or recache:
-            if mf is False:
+            if not mf:
                 wf = self.get_cpp_itXinput(simidx, itr,cache_plm=cache_plm) * utils.cli(self.get_cpp_input(simidx, cache_plm=cache_plm)) / self.fsky2
             else:
                 plmin = self.get_plm_input(simidx, use_cache=cache_plm)
-                mf = self.get_mf(itr, mc_sims, simidx, use_cache=True)
-                plmit = self.get_plm(simidx, itr, use_cache=True) - mf
+                plm_mf = self.get_mf(itr, mc_sims, simidx, use_cache=True)
+                plmit = self.get_plm(simidx, itr, use_cache=True) - plm_mf
                 cpp_itXin = self.get_cl(plmit, plmin)
-                
-                wf = cpp_itXin * utils.cli(self.get_cpp_input(simidx)) / self.fsky
+                wf = cpp_itXin * utils.cli(self.get_cpp_input(simidx, cache_plm=cache_plm)) / self.fsky2
             cacher.cache(fn, wf)
         return cacher.load(fn)
 
@@ -623,8 +644,10 @@ class cpp_sims_lib:
         nsims = self.get_nsims_itmax(itmax_sims)
         if nsims_max is not None:
             nsims = min(nsims, nsims_max)
-        fn_weff = f"wf_eff_{self.k}_itsim{itmax_sims}_itfid{itmax_fid}_nsims{nsims}_mf{mf}_v{version}" +f"_spl{do_spline}_{lmin_interp}_{lmax_interp}_{k}_{s}" * do_spline 
-        fn_wfspline = f"wf_spline_{self.k}_itsim{itmax_sims}_itfid{itmax_fid}_nsims{nsims}_mf{mf}_v{version}" f"_spl{do_spline}_{lmin_interp}_{lmax_interp}_{k}_{s}" * do_spline
+        tag = f"{self.k}_itsim{itmax_sims}_itfid{itmax_fid}_nsims{nsims}_mf{mf}" + (f"_{mchash(mc_sims)}" if mf else "")
+        tag += f"_v{version}" + f"_spl{do_spline}_{lmin_interp}_{lmax_interp}_{k}_{s}" * do_spline
+        fn_weff = "wf_eff_" + tag
+        fn_wfspline = "wf_spline_" + tag
         if self.split is not False:
             fn_weff += f'_split{self.split}'
             fn_wfspline += f'_split{self.split}'
@@ -766,6 +789,9 @@ class cpp_sims_lib:
             return self._qe_rdn0(Ndatasims, Nmcsims, Nroll, version='').get_mcn0(use_parfile=use_parfile)
         if qcls_ss is None:
             qcls_ss = self.qcls_ss
+        if qcls_ss is None:
+            raise ValueError(f"the param file defines no qcls_ss library for qe_version '{self.qe_version}': "
+                             "pass qcls_ss, or use use_old_files=True")
         if self.verbose:
             print(f'Using qcl library in {qcls_ss.lib_dir}')
         return 2 * qcls_ss.get_sim_stats_qcl(self.k, self.param.mc_sims_var).mean()
@@ -837,114 +863,123 @@ class cpp_sims_lib:
         else:
             return cov_qe, cov_map
 
-    def get_dcpp_qe_map(self, cppsim_shuffle, wf_eff, qe_resp_fid, Nsims, mf_sims, itr:int, plm_shuffle= None, do_bin=False, nbin:int=None, ellb=None, do_spline=False, edges=None, lmin=None, lmax=None, k=3, s=None, recache=False):
-        """Get the Cpp bias by taking the power spectrum of the lensing 
-        reconstrutcion with same lensing field but different CMB.
+    def get_dcpp_qe_map(self, cppsim_shuffle, wf_eff, qe_resp_fid, Nsims, mf_sims, itr:int, plm_shuffle= None, do_bin=False, nbin:int=None, ellb=None, do_spline=False, edges=None, lmin=None, lmax=None, k=3, s=None, recache=False, sqrt_ratio=False, return_stat=False):
+        """Cross-spectrum of two reconstructions with the same lensing field but different CMBs, over the
+        input lensing spectrum, for the QE and the MAP: C_L^{10} / (R^2 C_L^{in}), R being the normalisation
+        (qe_resp_fid for the QE, wf_eff for the MAP). Free of N0, this tests the normalisation and N1.
 
-        Args: 
-            cppsim_shuffle: cpp_sims_lib with shuffled indices for the lensing potential field, but same CMB fields. 
+        Sim idx of cppsim_shuffle has the CMB of sim idx and the lensing field of sim plm_shuffle(idx); it is
+        paired with sim plm_shuffle(idx) of this library. Each leg is mean-field subtracted, with half of
+        mf_sims (MAP) or of param.mc_sims_mf_it0 (QE), leaving out both sims; the spectra are divided by fsky4.
+
+        Args:
+            cppsim_shuffle: cpp_sims_lib of the sims with shuffled lensing fields
+            wf_eff: normalisation of the MAP (e.g. get_wf_eff)
+            qe_resp_fid: normalisation of the QE (e.g. get_qe_resp)
+            Nsims: uses the sims 0 to Nsims - 1 of cppsim_shuffle
+            mf_sims: sims for the MAP mean fields
+            itr: iteration of the MAP
+            plm_shuffle: function mapping the sims (default: cppsim_shuffle.param.plm_shuffle)
+            do_bin: bins the ratios with bnd(..., lmin, lmax, edges); nbin and ellb set the stats objects
+            do_spline: returns splines (degree k, smoothing s) of the mean ratios between lmin and lmax; not with do_bin
+            sqrt_ratio: takes the square root of the ratios: the correction to the normalisation of phi rather than of C_pp
+            return_stat: returns the plancklens stats objects instead of their means
+
+        Returns:
+            the QE and MAP mean ratios (or stats objects, or splines)
         """
-
+        assert not (do_bin and do_spline), "do_spline works on the unbinned ratios"
         if plm_shuffle is None:
             plm_shuffle = cppsim_shuffle.param.plm_shuffle
+        mf_sims_1 = np.unique(mf_sims[::2])
+        mf_sims_2 = np.unique(mf_sims[1::2])
+        Nmf_qe = len(self.param.mc_sims_mf_it0)
+        qe_mf_sims_1 = np.unique(self.param.mc_sims_mf_it0[:int(Nmf_qe/2)])
+        qe_mf_sims_2 = np.unique(self.param.mc_sims_mf_it0[int(Nmf_qe/2):])
 
-        mf_sims_1 =  np.unique(mf_sims[::2])
-        mf_sims_2 =  np.unique(mf_sims[1::2])
-        
         if lmax is None: lmax = self.lmax_qlm
         if lmin is None: lmin = 2
-        
+
         if do_bin:
             dcpp_10 = stats(nbin, xcoord=ellb, docov=True)
             dcpp_10_qe = stats(nbin, xcoord=ellb, docov=True)
-            
-        else:  
+        else:
             dcpp_10 = stats(lmax+1, xcoord=np.arange(lmax+1), docov=False)
             dcpp_10_qe = stats(lmax+1, xcoord=np.arange(lmax+1), docov=False)
-        
-        for idx in range(Nsims): 
-            cacher = cppsim_shuffle.cacher_sim(idx)
-            fn_cpp_map_cross = "cpp_map_shufle_cross"
-            fn_cpp_qe_cross = "cpp_qe_shufle_cross"
-            
-            if np.any([not cacher.is_cached(fn) for fn in [fn_cpp_map_cross, fn_cpp_qe_cross]]) or recache:
-                print(f'Sim idx {idx}, sim shuffle {plm_shuffle(idx)}')
 
+        f = np.sqrt if sqrt_ratio else (lambda x: x)
+        fn_cpp_map_cross = f"cpp_map_shufle_cross_it{itr}_{mchash(mf_sims)}"
+        fn_cpp_qe_cross = f"cpp_qe_shufle_cross_{mchash(self.param.mc_sims_mf_it0)}"
+        for idx in range(Nsims):
+            cacher = cppsim_shuffle.cacher_sim(idx)
+            if np.any([not cacher.is_cached(fn) for fn in [fn_cpp_map_cross, fn_cpp_qe_cross]]) or recache:
+                if self.verbose:
+                    print(f'Sim idx {idx}, sim shuffle {plm_shuffle(idx)}')
+                both = [idx, plm_shuffle(idx)]
                 plm1 = cppsim_shuffle.get_plm(idx, itr)
                 plm0 = self.get_plm(plm_shuffle(idx), itr)
-
-                plm_mf1 = self.get_mf(itr, mf_sims_1, simidx=[idx, plm_shuffle(idx)], use_cache=True, verbose=False)
-                plm_mf2 = self.get_mf(itr, mf_sims_2, simidx=[idx, plm_shuffle(idx)], use_cache=True, verbose=False)
-
+                plm_mf1 = self.get_mf(itr, mf_sims_1, simidx=both, use_cache=True, verbose=False)
+                plm_mf2 = self.get_mf(itr, mf_sims_2, simidx=both, use_cache=True, verbose=False)
                 plmqe1 = cppsim_shuffle.get_plm_qe(idx)
                 plmqe0 = self.get_plm_qe(plm_shuffle(idx))
+                plm_mf1_qe = self.get_mf0(both, mf_sims=qe_mf_sims_1)
+                plm_mf2_qe = self.get_mf0(both, mf_sims=qe_mf_sims_2)
+                cacher.cache(fn_cpp_map_cross, self.get_cl(plm1 - plm_mf1, plm0 - plm_mf2) / self.fsky4)
+                cacher.cache(fn_cpp_qe_cross, self.get_cl(plmqe1 - plm_mf1_qe, plmqe0 - plm_mf2_qe) / self.fsky4)
 
-                Nmf_qe = len(self.param.mc_sims_mf_it0)
-                qe_mf_sims_1 = np.unique(self.param.mc_sims_mf_it0[:int(Nmf_qe/2)])
-                qe_mf_sims_2 = np.unique(self.param.mc_sims_mf_it0[int(Nmf_qe/2):])
-                
-                plm_mf1_qe = self.get_mf0([idx, plm_shuffle(idx)], mf_sims=qe_mf_sims_1, version=self.version)
-                plm_mf2_qe = self.get_mf0([idx, plm_shuffle(idx)], mf_sims=qe_mf_sims_2, version=self.version)
-
-                _cpp10 = hp.alm2cl(plm1-plm_mf1, plm0-plm_mf2)/self.fsky4
-                _cpp10_qe = hp.alm2cl(plmqe1-plm_mf1_qe, plmqe0-plm_mf2_qe)/self.fsky4
-            
-                cacher.cache(fn_cpp_map_cross, _cpp10)
-                cacher.cache(fn_cpp_qe_cross, _cpp10_qe)
-                
-            _cpp10 = cacher.load(fn_cpp_map_cross)
-            _cpp10_qe = cacher.load(fn_cpp_qe_cross)
             _cpp_in = cppsim_shuffle.get_cpp_input(idx)
-            f = lambda x : x
-            if get_resp_corr: 
-                f = lambda x : np.sqrt(x)
+            ratio_map = f(cacher.load(fn_cpp_map_cross) * cli(wf_eff**2) * cli(_cpp_in))
+            ratio_qe = f(cacher.load(fn_cpp_qe_cross) * cli(qe_resp_fid**2) * cli(_cpp_in))
             if do_bin:
-                dcpp_10.add(bnd(f(_cpp10*cli(wf_eff**2)*cli(_cpp_in)), lmin, lmax, edges)[1])  
-                dcpp_10_qe.add(bnd(f(_cpp10_qe*cli(qe_resp_fid**2)*cli(_cpp_in)), lmin, lmax, edges)[1])
+                dcpp_10.add(bnd(ratio_map, lmin, lmax, edges)[1])
+                dcpp_10_qe.add(bnd(ratio_qe, lmin, lmax, edges)[1])
             else:
-                dcpp_10.add(f(_cpp10*cli(wf_eff**2)*cli(_cpp_in)))
-                dcpp_10_qe.add(f(_cpp10_qe*cli(qe_resp_fid**2)*cli(_cpp_in)))
-            
+                dcpp_10.add(ratio_map[:lmax + 1])
+                dcpp_10_qe.add(ratio_qe[:lmax + 1])
+
         if do_spline:
             ls = np.arange(lmin, lmax+1)
             dqe = spline(ls, dcpp_10_qe.mean()[ls], k=k, s=s)(np.arange(lmax+1))
             dmap = spline(ls, dcpp_10.mean()[ls], k=k, s=s)(np.arange(lmax+1))
             return dqe, dmap
-        
+
         if return_stat:
             return dcpp_10_qe, dcpp_10
         return dcpp_10_qe.mean(), dcpp_10.mean()
 
-    def get_delta_cpp(self, itr:int, lmin:int, lmax:int, edges:np.ndarray, wf_it:np.ndarray=None, Resp:np.ndarray=None, n1:np.ndarray=None, resp_n1:np.ndarray=None,  mcs:np.ndarray=np.arange(0, 40), mf_sims:np.ndarray=np.arange(0, 40)):
+    def get_delta_cpp(self, itr:int, lmin:int, lmax:int, edges:np.ndarray, wf_it:np.ndarray=None, Resp:np.ndarray=None, n1:np.ndarray=None, resp_n1:np.ndarray=None,  mcs:np.ndarray=np.arange(0, 40), mf_sims:np.ndarray=np.arange(0, 40), itmax_fid=15):
         r"""Get the bias Delta Cpp / Cpp from a set of simulations
         We compute the bias (C_L^{\hat \phi, \hat \phi} - RDN0 - N1) / C_L^{\phi_{in}, \phi_{in}} - 1
-        
-        Args: 
-            itr: iteration index of the MAP estimator
-            wf_it: Wiener filter for the MAP normalisation
+        with the semi-analytical RDN0 for the QE (itr = 0), and that of get_rdn0_map for the MAP.
+
+        Args:
+            itr: iteration index of the MAP estimator (0: QE)
             lmin: minimal L for the binning
             lmax: maximal L for the binning
-            edges: Bin edges
-            Resp: Effective response
-            n1: Unnormalised N1
+            edges: Bin edges (None: no binning)
+            wf_it: Wiener filter for the MAP normalisation (default: get_wf_fid at itmax_fid)
+            Resp: Effective response (default: get_qe_resp for the QE, the fiducial MAP response at itmax_fid)
+            n1: Unnormalised N1 (default: from get_N0_N1_QE for the QE, get_N0_N1_iter at itmax_fid for the MAP)
+            resp_n1: response normalising n1 for the MAP (default: the fiducial MAP response at itmax_fid)
             mcs: indexes of simulation to use for bias estimate
             mf_sims: indexes of simulations to use for the mean field estimate
-
+            itmax_fid: iteration of the fiducial MAP responses, N1 and Wiener filter
 
         Returns:
             delta_cpp: a planclens.utils.stats objects containing mean and variance of the bias  
         """ 
-
         if Resp is None:
-            if itr == 0:
-                # QE normalisation
-                Resp = self.get_qe_resp(resp_gradcls=True)
-            else:
-                # MAP normalisation
-                _, _, Resp, _ = self.get_N0_N1_iter(15, version='')
-
-        if resp_n1 is None:
-                _, _, resp_n1, _ = self.get_N0_N1_iter(15, version='')
+            Resp = self.get_qe_resp(resp_gradcls=True) if itr == 0 else self.get_map_resp(itmax_fid)
+        if itr == 0:
+            if n1 is None:
+                n1 = self.get_N0_N1_QE(normalize=False)[1]
+        else:
+            if resp_n1 is None:
+                resp_n1 = self.get_map_resp(itmax_fid)
+            if n1 is None:
+                n1 = self.get_N0_N1_iter(itmax_fid, normalize=False)[1]
+            if wf_it is None:
+                wf_it = self.get_wf_fid(itmax_fid)
 
         if edges is None:
             delta_cpp = stats(self.lmax_qlm+1, xcoord=np.arange(self.lmax_qlm+1), docov=True)       
@@ -959,7 +994,7 @@ class cpp_sims_lib:
 
             if itr == 0:
                 cpp_qe = self.get_cpp_qe_raw(idx, splitMF=True, recache=False)          
-                rdn0_qe = self.get_semi_rdn0_qe(idx, normalize=False)
+                rdn0_qe = self.get_semi_rdn0_qe(idx)
                 dcpp = ((cpp_qe/self.fsky4 - rdn0_qe - n1) *utils.cli(Resp) **2 )*utils.cli(cpp_input) -1
             
             else:
