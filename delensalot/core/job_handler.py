@@ -211,6 +211,7 @@ class DataContainer:
                     self.generate_obs(idx)
                 if np.all(self.data_source.obs_lib.maps == DEFAULT_NotAValue):
                     self.data_source.purgecache()
+            mpi.barrier()   # NOTE shared DataContainer: all ranks must have written before anyone switches to disk reads
             if np.all(self.data_source.maps == DEFAULT_NotAValue):
                 if task == 'generate_sky':
                     if self.data_source.flavour != 'obs': self._postrun_sky()

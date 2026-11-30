@@ -164,9 +164,9 @@ class SecondaryRegistry:
         return cls._registry[name]["grad"](dl, libdir, extras or {})
 
 
-def process_all_components(dl, cf):
+def process_all_components(dl, cf, data_source=None):
     l2base_Transformer.process_Computing(dl, cf.computing, cf)
-    l2base_Transformer.process_DataSource(dl, cf.data_source, cf)
+    l2base_Transformer.process_DataSource(dl, cf.data_source, cf, data_source=data_source)
     l2base_Transformer.process_Analysis(dl, cf.analysis, cf)
     l2base_Transformer.process_Noisemodel(dl, cf.noisemodel, cf)
     dl.obd_libdir = cf.obd.libdir
@@ -244,7 +244,7 @@ class l2base_Transformer:
     """Initializes attributes needed across all Jobs, or which are at least handy to have
     """
 
-    def process_DataSource(dl, si, cf):
+    def process_DataSource(dl, si, cf, data_source=None):
         si = copy.deepcopy(si)
         analysis_secondary = filter_secondary_and_component(copy.deepcopy(cf.analysis.secondary), cf.analysis.estimator_key.split('_')[0])
         # NOTE build the order of the secondaries according to analysis.seclist_sorted, and only keep what is listed in analysis.secondary
@@ -295,7 +295,7 @@ class l2base_Transformer:
             if clmod_tags:
                 si.libdir_suffix += "_" + "_".join(clmod_tags)
         si.fixed_secondary_seed = getattr(cf.data_source, 'fixed_secondary_seed', None)
-        dl.data_source = DataSource(**si.__dict__)
+        dl.data_source = data_source if data_source is not None else DataSource(**si.__dict__)
 
     def process_Analysis(dl, an, cf):
         dl.beam_FWHM = an.beam_FWHM
@@ -386,34 +386,39 @@ class l2base_Transformer:
 class l2delensalotjob_Transformer(l2base_Transformer):
     """builds delensalot job from configuration file
     """
-    def build_datacontainer(self, cf): # TODO make sure this is right
-        def extract():
-            def _process_Analysis(dl, an, cf):
-                dl.estimator_key = an.estimator_key
-                if "_" in dl.estimator_key:
-                    dl.data_key = an.estimator_key.split('_')[1]
-                else:
-                    dl.data_key = an.estimator_key[-2:]
-                dl.idxs = an.idxs
-                dl.idxs_mf = np.array(an.idxs_mf) # if dl.version != 'noMF' else np.array([])
-            dl = DELENSALOT_Concept()
-            l2base_Transformer.process_Computing(dl, cf.computing, cf)
-            _process_Analysis(dl, cf.analysis, cf)
-            l2base_Transformer.process_DataSource(dl, cf.data_source, cf)
-            mask_ = cf.analysis.mask_fn if cf.analysis.mask_fn is not None else ''
-            ret = {
-                "data_source": dl.data_source,
-                "estimator_key": dl.estimator_key,
-                'data_key': dl.data_key,
-                'idxs': dl.idxs,
-                'idxs_mf': dl.idxs_mf,
-                'mask_fn': cf.analysis.mask_fn,
-                'sky_coverage': "masked" if os.path.isfile(mask_) else "full",
-                'lm_max_sky': cf.analysis.lm_max_sky,
-                'noise_model': build_noise_model(cf),
-            }
-            return ret
-        return DataContainer(**extract())
+    def __init__(self):
+            self._data_container = None    # NOTE one DataContainer per transformer instance = per run (B4)
+            
+    def build_datacontainer(self, cf):
+        if self._data_container is None:
+            def extract():
+                def _process_Analysis(dl, an, cf):
+                    dl.estimator_key = an.estimator_key
+                    if "_" in dl.estimator_key:
+                        dl.data_key = an.estimator_key.split('_')[1]
+                    else:
+                        dl.data_key = an.estimator_key[-2:]
+                    dl.idxs = an.idxs
+                    dl.idxs_mf = np.array(an.idxs_mf) # if dl.version != 'noMF' else np.array([])
+                dl = DELENSALOT_Concept()
+                l2base_Transformer.process_Computing(dl, cf.computing, cf)
+                _process_Analysis(dl, cf.analysis, cf)
+                l2base_Transformer.process_DataSource(dl, cf.data_source, cf)
+                mask_ = cf.analysis.mask_fn if cf.analysis.mask_fn is not None else ''
+                ret = {
+                    "data_source": dl.data_source,
+                    "estimator_key": dl.estimator_key,
+                    'data_key': dl.data_key,
+                    'idxs': dl.idxs,
+                    'idxs_mf': dl.idxs_mf,
+                    'mask_fn': cf.analysis.mask_fn,
+                    'sky_coverage': "masked" if os.path.isfile(mask_) else "full",
+                    'lm_max_sky': cf.analysis.lm_max_sky,
+                    'noise_model': build_noise_model(cf),
+                }
+                return ret
+            self._data_container = DataContainer(**extract())
+        return self._data_container
 
 
     def build_QE_lensrec(self, cf):
@@ -431,7 +436,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                     dl.obd_libdir = od.libdir
                     dl.obd_rescale = od.rescale
                 def _process_DataSource(dl, si):
-                    l2base_Transformer.process_DataSource(dl, si, cf)
+                    l2base_Transformer.process_DataSource(dl, si, cf, data_source=self.build_datacontainer(cf).data_source)
                 def _process_Qerec(dl, qe):
                     qe_tasks_sorted = ['calc_fields', 'calc_meanfields', 'calc_templates'] if qe.subtract_QE_meanfield else ['calc_fields', 'calc_templates']
                     dl.qe_tasks = [task for task in qe_tasks_sorted if task in qe.tasks]
@@ -503,7 +508,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
     def build_MAP_lensrec(self, cf):
         def extract():
             dl = DELENSALOT_Concept()
-            process_all_components(dl, cf)
+            process_all_components(dl, cf, data_source=self.build_datacontainer(cf).data_source)
             QE_scheduler = self.build_QE_lensrec(cf)
             QE_searchs = QE_scheduler.QE_searchs
             data_container = self.build_datacontainer(cf)

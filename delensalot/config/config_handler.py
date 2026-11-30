@@ -68,6 +68,7 @@ class ConfigHandler():
         TEMP = get_TEMP_dir(self.config)
         self.parser = parser
         self.TEMP = TEMP
+        self.transformer = l2delensalotjob_Transformer()   # NOTE shared by all jobs -> one DataContainer per run (B4)
 
     # @log_on_start(logging.DEBUG, "collect_model() Started")
     # @log_on_end(logging.DEBUG, "collect_model() Finished")
@@ -81,7 +82,7 @@ class ConfigHandler():
         
         self.config.job.jobs = [djob_id] ## NOTE killing all other jobs on purpose here.
         self.djob_id = djob_id
-        self.djobmodels = [transform3d(self.config, djob_id, l2delensalotjob_Transformer())]
+        self.djobmodels = [transform3d(self.config, djob_id, self.transformer)]
 
         return self.djobmodels[0]
 
@@ -99,7 +100,7 @@ class ConfigHandler():
             self.store(self.parser, self.config, self.TEMP)
         self.djobmodels = []
         for job_id in self.config.job.jobs:
-            self.djobmodels.append(transform3d(self.config, job_id, l2delensalotjob_Transformer()))
+            self.djobmodels.append(transform3d(self.config, job_id, self.transformer))
         return self.djobmodels
         
 
@@ -114,7 +115,7 @@ class ConfigHandler():
             self.store(self.parser, self.config, self.TEMP)
         self.djobmodels = []
         for jobi, job_id in enumerate(self.config.job.jobs):
-            djob = transform3d(self.config, job_id, l2delensalotjob_Transformer())
+            djob = transform3d(self.config, job_id, self.transformer)
             if mpi.rank==0: log.info('running job {}'.format(self.config.job.jobs[jobi]))
             djob.collect_jobs()
             djob.run()
