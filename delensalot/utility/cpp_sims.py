@@ -14,12 +14,12 @@ from plancklens.n1 import n1 as n1_lib
 from delensalot import utils
 from delensalot.utils import cli
 from delensalot.biases.iterative_biases import IterativeBiases, compute_hash
-from delensalot.biases import rdn0_cs
+from delensalot.biases.rdn0_lib import MapRdn0, QeRdn0, effective_response
 from delensalot.core import cachers
 from delensalot.core.iterator import statics
 from delensalot.utility import utils_hp as uhp
 from delensalot.utility.utils_hp import alm_copy
-from delensalot.utility.utils_plot import pp2kk, bnd
+from delensalot.utility.utils_plot import bnd
 import delensalot.core.mpi as mpi
 
 from lensitbiases import n1_fft
@@ -107,7 +107,7 @@ class cpp_sims_lib:
                 self.qcls_ss = None
             self.qlms_dd = self.param.qlms_dd
         
-        self.nhllib = None
+        self._semi_rdn0 = None
         self.n0n1_libdir = n0n1_libdir
         
         if 'split' in kwargs.keys():
@@ -683,211 +683,106 @@ class cpp_sims_lib:
         cpp_qexin = self.get_cpp_qeXinput(simidx) / self.fsky
         R_sim = cpp_qexin * utils.cli(cpp_in)
         return R_sim
-        
 
+    # RDN0: wrappers of delensalot.biases.rdn0_lib
 
-    def get_num_rdn0(self, itr=50, mcs=None, Nroll=None):
-        "Retunr number of sims with RDN0 estimated"
-        idx = 0 
-        rdn0_computed = True
-        while rdn0_computed:      
-            outputdir = rdn0_cs.output_sim(self.k, self.param.suffix, idx)
-            fn = opj(outputdir, rdn0_cs.fn_cls_dsss(itr, mcs, Nroll))
-            try:
-                np.loadtxt(fn)
-                idx +=1
-            except OSError:
-                 rdn0_computed = False
+    def _map_rdn0(self, mcs, Nroll, rdn0tol=5.):
+        return MapRdn0(self.k, self.param.suffix, self.version, mcs=mcs, Nroll=Nroll, rdn0tol=rdn0tol,
+                       libdir_iterators=self.libdir_sim)
+
+    def _qe_rdn0(self, Ndatasims=40, Nmcsims=100, Nroll=10, version=None):
+        return QeRdn0(self.param, self.k, Ndatasims, Nmcsims, Nroll, version=self.version if version is None else version,
+                      ivfs=self.ivfs, nhl_lib_dir=opj(self.cachedir, 'nhllib' + self.qe_version))
+
+    def get_num_rdn0(self, itr=50, mcs=np.arange(0, 96), Nroll=8, rdn0tol=5.):
+        """Number of sims, counted from sim 0, whose MAP RDN0 at iteration itr has been written."""
+        rdn0 = self._map_rdn0(mcs, Nroll, rdn0tol)
+        idx = 0
+        while os.path.exists(rdn0.fn(idx, itr)):
+            idx += 1
         return idx
 
-    
-    def get_R_eff(self, rfid=None, dospline=True, lmin_interp=0, lmax_interp=None, k=3, s=None, itr=None, itmax_fid=15, rdsims=None, mcs=np.arange(0, 96), Nroll=8, version=''):
-        """Correct the Response (normalisation) using the RDN0 estimates from several sims"""
-        
-        cacher = cachers.cacher_npy(self.cacher_param.lib_dir)
-        
+    def get_R_eff(self, rfid=None, dospline=True, lmin_interp=0, lmax_interp=None, k=3, s=None, itr=None, itmax_fid=15, rdsims=None, mcs=np.arange(0, 96), Nroll=8, version='', rdn0tol=5.):
+        """Effective MAP response at iteration itr, from the mean RDN0 of the sims rdsims (default: the sims
+        from 0 whose RDN0 has been written). See rdn0_lib.effective_response; rfid defaults to get_map_resp."""
         if rdsims is None:
-            nrdn0 = self.get_num_rdn0(itr, mcs, Nroll)
-            rdsims = np.arange(0, nrdn0)
-        print(f'I average {len(rdsims)} sims with rdn0 to get effective response')
-        fn =  'rdn0_mean_{}_{}_Nroll{}_{}_{}'.format(self.k, itr, Nroll, mchash(rdsims), mchash(mcs))
-
-        if not cacher.is_cached(fn):
-            rdn0 = np.zeros(self.lmax_qlm+1)
-            for idx in rdsims:
-                rdn0 += self.load_rdn0_map(idx, itr, mcs, Nroll)[0]
-            rdn0 /= len(rdsims)
-            cacher.cache(fn, rdn0)
-        rdn0 = cacher.load(fn)
-
-        if rfid is None:
-            r_gg_fid  = self.get_map_resp(itmax_fid, version=version)
-        else:
-            r_gg_fid = rfid
-        Reff_Spline = np.ones(self.lmax_qlm+1) * r_gg_fid
-        if lmax_interp is None: lmax_interp=self.lmax_qlm
-        ells = np.arange(lmin_interp, lmax_interp+1)
-        if dospline:
-            Reff_Spline[ells] = r_gg_fid[ells] * spline(ells, rdn0[ells] /self.fsky4 * utils.cli(r_gg_fid[ells]), k=k, s=s)(ells)
-        else:
-            Reff_Spline = rdn0 /self.fsky4
-        return Reff_Spline
+            rdsims = np.arange(self.get_num_rdn0(itr, mcs, Nroll, rdn0tol))
+        if self.verbose:
+            print(f'Effective response from the RDN0 of {len(rdsims)} sims')
+        fn = 'rdn0_mean_{}_{}_Nroll{}_{}_{}'.format(self.k, itr, Nroll, mchash(rdsims), mchash(mcs)) + f'_rdn0tol{rdn0tol}' * (rdn0tol != 5)
+        if not self.cacher_param.is_cached(fn):
+            self.cacher_param.cache(fn, self._map_rdn0(mcs, Nroll, rdn0tol).get_mean_rdn0(itr, rdsims)[:self.lmax_qlm + 1])
+        r_fid = self.get_map_resp(itmax_fid, version=version) if rfid is None else rfid
+        return effective_response(self.cacher_param.load(fn), r_fid[:self.lmax_qlm + 1], self.fsky4,
+                                  lmin_interp, lmax_interp, k, s, dospline)
 
     def get_qe_Reff(self, rfid=None, dospline=True, lmin_interp=0, lmax_interp=None, k=3, s=None,  Ndatasims=40, Nmcsims=100, Nroll=10):
-        """Return teh QE effective response from using RDN0 estimates from a number of sims"""
-        cacher = cachers.cacher_npy(self.cacher_param.lib_dir)
+        """Effective QE response, from the mean RDN0 of the sims 0 to Ndatasims - 1. See
+        rdn0_lib.effective_response; rfid defaults to get_qe_resp."""
+        fn = 'rdn0_mean_qe_{}_Nroll{}_Ndatasims{}_Nmcsims{}'.format(self.k, Nroll, Ndatasims, Nmcsims)
+        if not self.cacher_param.is_cached(fn):
+            self.cacher_param.cache(fn, self._qe_rdn0(Ndatasims, Nmcsims, Nroll).get_mean_rdn0(np.arange(Ndatasims))[:self.lmax_qlm + 1])
+        r_fid = self.get_qe_resp(resp_gradcls=True) if rfid is None else rfid
+        return effective_response(self.cacher_param.load(fn), r_fid[:self.lmax_qlm + 1], self.fsky4,
+                                  lmin_interp, lmax_interp, k, s, dospline)
 
-        fn =  'rdn0_mean_qe_{}_Nroll{}_Ndatasims{}_Nmcsims{}'.format(self.k, Nroll, Ndatasims, Nmcsims)
-        print(f'I average {Ndatasims} sims with rdn0 to get effective QE response')
+    def load_rdn0_map(self, idx, itr, mcs, Nroll, tol=5., rdn0tol=5., recache=False):
+        """Unnormalised RDN0 of the MAP estimate of sim idx at iteration itr, with its ds and ss terms
+        (see rdn0_lib.MapRdn0). tol is not used."""
+        return self._map_rdn0(mcs, Nroll, rdn0tol).get_sim_rdn0(idx, itr, recache=recache)
 
-        if not cacher.is_cached(fn):
-            rdn0 = np.zeros(self.lmax_qlm+1)
-            for idx in np.arange(Ndatasims):
-                rdn0 += self.get_rdn0_qe(idx, Ndatasims, Nmcsims, Nroll)[0]
-            rdn0 /= Ndatasims
-            cacher.cache(fn, rdn0)
-        rdn0 = cacher.load(fn)
+    def get_rdn0_map(self, idx, itr, itmax_fid=15, normalize=True, rdsims=None, mcs=np.arange(0, 96), Nroll=8, rdn0tol=5., useReff=True,  Reff=None, lmin_interp=0, lmax_interp=None, k=3, s=None, version='', recache=False):
+        """RDN0 of the MAP estimate of sim idx at iteration itr, divided by fsky4.
 
-        if rfid is None:
-            r_gg_fid  = self.get_qe_resp(resp_gradcls=True)
-        else:
-            r_gg_fid = rfid
-        Reff_Spline = np.ones(self.lmax_qlm+1) * r_gg_fid
-        if lmax_interp is None: lmax_interp=self.lmax_qlm
-        ells = np.arange(lmin_interp, lmax_interp+1)
-        if dospline:
-            Reff_Spline[ells] = r_gg_fid[ells] * spline(ells, rdn0[ells] /self.fsky4 * utils.cli(r_gg_fid[ells]), k=k, s=s)(ells)
-        else:
-            Reff_Spline = rdn0 /self.fsky4
-        return Reff_Spline
-
-    def load_rdn0_map(self, idx, itr, mcs, Nroll, tol=5., rdn0tol=5., recache = False):
-        """Load previously computed RDN0 estimate.
-    
-        See the file rdn0_cs.py to compute the RDN0 for a given paramfile and simidx.
-
-        Args:
-            idx: index of simulation
-
-        Returns:
-            rdn0: unormalized realisation dependent bias (phi-based spectum)
-            pds: data x sim QE estimates 
-            pss: sim x sim QE estimates 
+        If normalize, it is also divided by the square of Reff (default: get_R_eff), or of the fiducial
+        MAP response at iteration itmax_fid if not useReff.
         """
-        outputdir = rdn0_cs.output_sim(self.k, self.param.suffix,  self.version, idx)
-        fn = opj(outputdir, rdn0_cs.fn_cls_dsss(itr, mcs, Nroll, rdn0tol))
-        print(fn)
-        if not os.path.exists(fn) or recache:
-            itlibdir = self.param.libdir_iterators(self.k, idx, self.version, tol)
-            ss_dict =  rdn0_cs._ss_dict(mcs, Nroll)
-            rdn0_cs.export_dsss(itr, self.k, itlibdir, self.param.suffix, idx, self.version, ss_dict, mcs, Nroll)
-        pds, pss, _, _, _, _ = np.loadtxt(fn).transpose()
-        pds *= pp2kk(np.arange(len(pds))) * 1e7 
-        pss *= pp2kk(np.arange(len(pss))) * 1e7 
-        rdn0 = 4 * pds - 2 * pss
-        return rdn0, pds, pss
-
-    def get_rdn0_map(self, idx, itr, itmax_fid=15, normalize=True, rdsims=None, mcs=np.arange(0, 96), Nroll=8, rdn0tol=5., useReff=True,  Reff=None, lmin_interp=0, lmax_interp=None, k=3, s=None, version='', recache=True):
-        """Get the normalized iterative RDN0 estimate        
-        
-        Args:
-            idx: index of simulation
-            itr: Iteration of teh MAP estimate
-            itmax_fid: iteration for the MAP fiducial response
-
-        Returns:
-            RDN0: Normalized realisation dependent bias of Cpp MAP
-        """
-        print(rdn0tol)
-        rdn0, _, _ = self.load_rdn0_map(idx, itr, mcs, Nroll, tol=5., rdn0tol=rdn0tol, recache=recache)
-        RDN0 = rdn0[:self.lmax_qlm+1]
-        
+        rdn0 = self.load_rdn0_map(idx, itr, mcs, Nroll, rdn0tol=rdn0tol, recache=recache)[0][:self.lmax_qlm + 1]
         if normalize:
-            if Reff is None and useReff:
-                Reff = self.get_R_eff(rfid=None, lmin_interp=lmin_interp, lmax_interp=lmax_interp, k=k, s=s, itr=itr, rdsims=rdsims, mcs=mcs, Nroll=Nroll)
-            if useReff:
-                RDN0 *= utils.cli(Reff[:self.lmax_qlm+1])**2
+            if not useReff:
+                resp = self.get_map_resp(itmax_fid, version=version)
+            elif Reff is None:
+                resp = self.get_R_eff(lmin_interp=lmin_interp, lmax_interp=lmax_interp, k=k, s=s, itr=itr, itmax_fid=itmax_fid,
+                                      rdsims=rdsims, mcs=mcs, Nroll=Nroll, version=version, rdn0tol=rdn0tol)
             else:
-                r_gg_fid = self.get_map_resp(itmax_fid, version=version)
-                RDN0 *= utils.cli(r_gg_fid[:self.lmax_qlm+1])**2
-        return RDN0 / self.fsky4
-        
+                resp = Reff
+            rdn0 = rdn0 * utils.cli(resp[:self.lmax_qlm + 1]) ** 2
+        return rdn0 / self.fsky4
+
     def get_semi_rdn0_qe(self, simidx):
-        """Returns semi analytical realisation-dependent N0 lensing bias
-
-            Args:
-                simidx: index of simulation 
-            Returns:
-                Semi-analytical un-normalized RDN0 
-        """
-        if self.nhllib is None:
-            try:
-                self.nhllib = nhl.nhl_lib_simple(opj(self.cachedir, 'nhllib' + self.qe_version), self.ivfs, self.ivfs.ivfs.cl, self.param.lmax_qlm)
-            except AttributeError:
-                self.nhllib = nhl.nhl_lib_simple(opj(self.cachedir, 'nhllib' + self.qe_version), self.ivfs, self.ivfs.cl, self.param.lmax_qlm)
-
-        return self.nhllib.get_sim_nhl(simidx, self.k,  self.k)    
+        """Semi-analytical, unnormalised RDN0 of the QE of sim simidx (see rdn0_lib.QeRdn0.get_sim_semi_rdn0)."""
+        if self._semi_rdn0 is None:
+            self._semi_rdn0 = self._qe_rdn0()
+        return self._semi_rdn0.get_sim_semi_rdn0(simidx)
 
     def get_mcn0_qe(self, Ndatasims=40, Nmcsims=100, Nroll=10, use_parfile=False, qcls_ss = None, use_old_files=False):
-        """Returns unnormalised MC-N0 for the QE.
-        Be careful to use sims with no overlap with the sims that are used as "data"
-        i.e, we need to define the sims that are used for data, comprised bewteen idx=0 and idx=Ndatasims-1
-        and the sims between idx=Ndatasims and idx=Ndatasims + Nmcsims -1 will be used to get the MC-N0 estimate.
+        """Unnormalised MC-N0 of the QE: twice the mean spectrum of QEs with legs on two different sims.
 
-        Args:
-            Ndatasims: sims with index between 0 and Ndatasims-1 are not considered to get the rdn0
-            Nmcsims: sims with index between Ndatasims and Ndatasims + Nmcsims -1 are used to get the rdno
-            Nroll: the allocation of i, j sims is done with j = i+1, by batches of Nroll 
-            use_parfile: Ignore custom settings and use the definition of the MC sims in the parameter file (see qlms_ss library)
+        By default, from qcls_ss (default: the param file qcls_ss) over the sims param.mc_sims_var.
+        With use_old_files, from rdn0_cs (see rdn0_lib.QeRdn0.get_mcn0) with the sims Ndatasims to
+        Ndatasims + Nmcsims - 1, or with the param file qcls_ss if use_parfile.
         """
-
         if use_old_files:
-            mcn0 = rdn0_cs.get_mcn0_qe(self.param, self.k, Ndatasims=Ndatasims, Nmcsims=Nmcsims, Nroll=Nroll, use_parfile=use_parfile)
-            lmax = len(mcn0)-1
-            pp2kk = 0.25 * np.arange(lmax + 1)** 2 * (np.arange(1, lmax + 2) ** 2) * 1e7
-            return mcn0 * pp2kk
+            return self._qe_rdn0(Ndatasims, Nmcsims, Nroll, version='').get_mcn0(use_parfile=use_parfile)
         if qcls_ss is None:
             qcls_ss = self.qcls_ss
-
-        print(f'Using qcl library in {qcls_ss.lib_dir}')
-        mcs = self.param.mc_sims_var
-        ss = qcls_ss.get_sim_stats_qcl(self.k, mcs).mean()
-        return 2*ss
+        if self.verbose:
+            print(f'Using qcl library in {qcls_ss.lib_dir}')
+        return 2 * qcls_ss.get_sim_stats_qcl(self.k, self.param.mc_sims_var).mean()
 
     def get_rdn0_qe(self, datidx, Ndatasims=40, Nmcsims=100, Nroll=10, use_qcl_dd=False):
-        """Returns unnormalised realization-dependent N0 lensing bias RDN0.
-        To get the RDN0, we use sims with no overlap with the sims that are used as "data"
-        i.e, we need to define the sims that are used for data, comprised bewteen idx=0 and idx=Ndatasims-1
-        and the sims between idx=Ndatasims and idx=Ndatasims + Nmcsims -1 will be used to get the RDN0 estimate.
+        """Unnormalised RDN0 of the QE of sim datidx, with its ds and ss terms (see rdn0_lib.QeRdn0).
 
-        Args:
-            datidx: index of simulation 
-            Ndatasims: sims with index between 0 and Ndatasims-1 are not considered to get the rdn0
-            Nmcsims: sims with index between Ndatasims and Ndatasims + Nmcsims -1 are used to get the rdno
-            Nroll: the allocation of i, j sims is done with j = i+1, by batches of Nroll 
-
+        The sims 0 to Ndatasims - 1 serve as data, the sims Ndatasims to Ndatasims + Nmcsims - 1 for the
+        Monte-Carlo terms, paired by batches of Nroll.
         """
         if use_qcl_dd:
-            qcls_ds = self.param.qcls_ds
-        else:
-            rdn0, ds, ss = rdn0_cs.get_rdn0_qe(self.param, datidx, self.k,  Ndatasims, Nmcsims, Nroll, version=self.version)
-            lmax = len(rdn0)-1
-            pp2kk = 0.25 * np.arange(lmax + 1)** 2 * (np.arange(1, lmax + 2) ** 2) * 1e7
-            return rdn0 * pp2kk, ds*pp2kk, ss*pp2kk
+            raise NotImplementedError('use_qcl_dd was never implemented')
+        return self._qe_rdn0(Ndatasims, Nmcsims, Nroll).get_sim_rdn0(datidx)
 
     def get_mcn1_qe(self, Ndatasims=40, Nmcsims=100, Nroll=10):
-        """Returns unnormalized estimates of the QE MC-N1
-            MC-N1 = < 2 C_L(i, i') - 2 C_L(i, j)>
-            With i, j two different sims and i and i' two sims with same lensing field but different CMB.
-
-        """
-
-        ss_n1 = rdn0_cs.get_mcn1_qe(self.param, self.k, Ndatasims, Nmcsims, Nroll, self.version)
-        lmax = len(ss_n1)-1
-        pp2kk = 0.25 * np.arange(lmax + 1)** 2 * (np.arange(1, lmax + 2) ** 2) * 1e7
-        ss_n1 *= pp2kk
-        _, _, ss = self.get_rdn0_qe(0, Ndatasims, Nmcsims, Nroll)
-        return 2*ss_n1 - 2*ss
+        """Unnormalised MC-N1 of the QE (see rdn0_lib.QeRdn0.get_mcn1)."""
+        return self._qe_rdn0(Ndatasims, Nmcsims, Nroll).get_mcn1()
 
     def get_nsims_itmax(self, itmax):
         """Return the number of simulations reconstructed up to itmax"""
