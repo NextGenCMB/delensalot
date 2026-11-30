@@ -13,7 +13,6 @@ from plancklens.n1 import n1 as n1_lib
 
 from delensalot import utils
 from delensalot.utils import read_map, cli
-# from delensalot.biases import iterbiases_clean as iterbiasesN0N1
 from delensalot.biases.iterbiases_clean import IterativeBiases, compute_hash
 from delensalot.biases import rdn0_cs
 from delensalot.core import cachers
@@ -571,11 +570,6 @@ class cpp_sims_lib:
             fn_n1 = 'n1_fft_qe_dl_{}_{}'.format(dl, self.k) + '_qefields' * (len(fields) < 3) + version
 
             if not cacher.is_cached(fn_n1) or recache:
-                # cls_noise_fid = {'tt': ( (self.param.nlev_t / 180 / 60 * np.pi) * utils.cli(self.param.transf_tlm) ) ** 2,
-                #         'ee': ( (self.param.nlev_p / 180 / 60 * np.pi) * utils.cli(self.param.transf_elm) ) ** 2,
-                #         'bb': ( (self.param.nlev_p / 180 / 60 * np.pi) * utils.cli(self.param.transf_blm) ) ** 2 }
-                # fals, _, _, _ = iterbiasesN0N1.get_fals(self.k, self.param.cls_len, self.param.cls_len, cls_noise_fid, cls_noise_fid, self.param.lmin_ivf, self.param.lmax_ivf)
-
                 lib = n1_fft.n1_fft(fal_n1, self.cls_weights, self.cls_weights, np.copy(self.param.cls_unl['pp']), lminbox=50, lmaxbox=5000, k2l=None)
                 n1 = np.array([lib.get_n1(self.k, L, do_n1mat=False)  for L in n1_Ls])
                 _n1 = spline(n1_Ls, n1_Ls ** 2 * (n1_Ls * 1. + 1) ** 2 * n1 / resp_qe[n1_Ls]**2, k=2,s=0, ext='zeros') (np.arange(len(NG)))
