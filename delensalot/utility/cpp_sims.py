@@ -8,15 +8,14 @@ from scipy.interpolate import UnivariateSpline as spline
 
 from plancklens.sims import planck2018_sims
 from plancklens.utils import mchash, cls_dot, stats
-from plancklens import qresp, n0s, nhl
+from plancklens import qresp, nhl
 from plancklens.n1 import n1 as n1_lib
 
 from delensalot import utils
-from delensalot.utils import read_map, cli
+from delensalot.utils import cli
 from delensalot.biases.iterative_biases import IterativeBiases, compute_hash
 from delensalot.biases import rdn0_cs
 from delensalot.core import cachers
-# from delensalot.core.helper import utils_scarf
 from delensalot.core.iterator import statics
 from delensalot.utility import utils_hp as uhp
 from delensalot.utility.utils_hp import alm_copy
@@ -24,8 +23,8 @@ from delensalot.utility.utils_plot import pp2kk, bnd
 import delensalot.core.mpi as mpi
 
 from lensitbiases import n1_fft
-_write_alm = lambda fn, alm : hp.write_alm(fn, alm, overwrite=True)
- 
+
+
 class cpp_sims_lib:
     def __init__(
             self, k:str,  param_file:str, tol:int, eps:int,  version:str='', 
@@ -39,12 +38,10 @@ class cpp_sims_lib:
             n0n1_libdir:N0 and N1, for QE and MAP will be loaded or stored there
             cache_in_home: The default cacher is on the scratch but can cache things in the home if True
         """
-        # print('Loading cpp_sims_lib')
         self.k = k
         self.version = version
         self.qe_version = qe_version
         self.verbose = verbose
-        # self.iterator_version = iterator_version
         self.tol = tol 
         self.eps = eps
         self.label = label
@@ -81,10 +78,6 @@ class cpp_sims_lib:
         
         
         self.cacher_param = cachers.cacher_npy(cpp_lib_dir)
-        # try:
-        #     self.fsky, self.fsky2, self.fsky3, self.fsky4 = self.get_fsky() 
-        # except:
-        #     self.fsky, self.fsky2, self.fsky3, self.fsky4 = self.get_fsky(recache=True)
         self.fsky = self.get_fsky()
         self.fsky2, self.fsky3, self.fsky4 = self.fsky, self.fsky, self.fsky 
         # Cl weights used in the QE (either lensed Cls or grad Cls)
@@ -99,15 +92,9 @@ class cpp_sims_lib:
 
         if 'nocut' in qe_version:
             self.ivfs = self.param.ivfs_nocut
-            # self.qcls_ss = self.param.qcls_ss_nocut
-            # self.qcls_ds = self.param.qcls_ds_nocut
-            # self.qcls_dd = self.param.qcls_dd_nocut
             self.qlms_dd = self.param.qlms_dd_nocut
         elif 'qeinh' in qe_version:
             self.ivfs = self.param.ivfs_nocut_inh
-            # self.qcls_ss = self.param.qcls_ss_nocut_inh
-            # self.qcls_ds = self.param.qcls_ds_nocut_inh
-            # self.qcls_dd = self.param.qcls_dd_nocut_inh
             self.qlms_dd = self.param.qlms_dd_nocut_inh
         else:
             self.ivfs = self.param.ivfs
@@ -115,31 +102,22 @@ class cpp_sims_lib:
                 self.qcls_ss = self.param.qcls_ss
             except AttributeError:
                 self.qcls_ss = None
-            # self.qcls_ds = self.param.qcls_ds
-            # self.qcls_dd = self.param.qcls_dd
             self.qlms_dd = self.param.qlms_dd
         
         self.nhllib = None
         self.n0n1_libdir = n0n1_libdir
-        # self.cache_plm = kwargs['cache_plm'] if 'cache_plm' in kwargs.keys() else True
         
         if 'split' in kwargs.keys():
             i, j = kwargs['split']
             self.qlms_dd = self.param.qlms_dd_dict[f'{i}{j}']
 
     def libdir_sim(self, simidx):
-        # lmax_unl = 5024
         lmax_unl = self.param.lmax_cmb_unl
-        # return self.param.libdir_iterators(self.k, simidx, self.version, tol, eps)
         return self.param.libdir_iterators(self.k, simidx, self.version, self.qe_version, self.tol, self.eps, lmax_unl=lmax_unl,  split=self.split)
 
     def get_itlib_sim(self, simidx, tol=None, eps=None):
         if tol is None: tol = self.tol 
         if eps is None: eps = self.eps
-        # tol_iter  = 10 ** (- tol) 
-        # epsilon = 10**(-eps)
-        # return self.param.get_itlib(self.k, simidx, self.version, cg_tol=tol_iter, epsilon=epsilon)
-        # qe_key:str, simidx:int, version:str, qe_version:str, tol:float, epsilon=5, nbump=0, rscal=0, verbose=False, numthreads=0
         return self.param.get_itlib(self.k, simidx, self.version, self.qe_version, tol=tol, epsilon=eps, split=self.split)
 
     def cacher_sim(self, simidx):
@@ -153,9 +131,7 @@ class cpp_sims_lib:
 
     def get_plm(self, simidx, itr, use_cache=True):
         if use_cache:
-            # cacher = self.cacher_sim(simidx)
             cacher = cachers.cacher_npy(self.libdir_sim(simidx))
-            # print(self.libdir_sim(simidx))
             fn = f"phi_plm_it{itr:03.0f}"
             if not cacher.is_cached(fn):
                 plm = statics.rec.load_plms(self.libdir_sim(simidx), [itr])[0]
@@ -193,10 +169,7 @@ class cpp_sims_lib:
         
         if use_cache:
             cacher = cachers.cacher_npy(self.libdir_sim(simidx))
-            # cacher = self.cacher_sim(simidx)
-            # print(self.libdir_sim(simidx))
             fn = f"phi_plm_qe" + self.qe_version
-            # print(fn)
             if not cacher.is_cached(fn) or recache:                
                 plm = self.qlms_dd.get_sim_qlm(self.k, int(simidx)) 
                 cacher.cache(fn, plm)
@@ -234,38 +207,8 @@ class cpp_sims_lib:
         else:
             return alm_copy(self.get_sim_plm(shuffled_idx), mmaxin=None, lmaxout=self.lmax_qlm, mmaxout=self.mmax_qlm) # type: ignore
 
-    def get_eblm_dat(self, simidx, lmaxout=1024):
-        QU_maps = self.param.sims_MAP.get_sim_pmap(simidx)
-        tr = int(os.environ.get('OMP_NUM_THREADS', 8))
-        #FIXME: Can we get read of scarf here?
-        sht_job = utils_scarf.scarfjob()
-        sht_job.set_geometry(self.param.ninvjob_geometry)
-        sht_job.set_triangular_alm_info(self.param.lmax_ivf,self.param.mmax_ivf)
-        sht_job.set_nthreads(tr)
-        elm, blm = np.array(sht_job.map2alm_spin(QU_maps, 2))
-        lmaxdat = hp.sphtfunc.Alm.getlmax(elm.size)
-        elm = uhp.alm_copy(elm, mmaxin=lmaxdat, lmaxout=lmaxout, mmaxout=lmaxout)
-        blm = uhp.alm_copy(blm, mmaxin=lmaxdat, lmaxout=lmaxout, mmaxout=lmaxout)
-        return elm, blm
-
     def get_fsky(self, recache=False):
         return self.param.qcls_dd.fskies[1234]
-        # try:
-        #     fn = 'fsky'
-        #     if not self.cacher_param.is_cached(fn) or recache:
-        #         # mask = read_map(self.param.qlms_dd.get_masks)
-        #         # fsky = np.sum(mask)/np.size(mask)
-        #         # fsky2 = np.sum(mask**2)/np.size(mask)
-        #         # fsky3 = np.sum(mask**3)/np.size(mask)
-        #         # fsky4 = np.sum(mask**4)/np.size(mask)
-        #         # fsky8 = np.sum(mask**4)/np.size(mask) #FIXME for the covariance maybe?
-                
-        #         print(fsky, fsky2, fsky3, fsky4)
-        #         self.cacher_param.cache(fn, np.array([fsky, fsky2, fsky3, fsky4]))
-        #     return self.cacher_param.load(fn)
-        # except AttributeError:
-        #     # print('No masks defined in param file ' + self.param_file)
-        #     return 1., 1., 1., 1., 1.
 
     def get_cl(self, alm, blm=None, lmax_out=None):
         if blm is None: blm = alm 
@@ -289,7 +232,6 @@ class cpp_sims_lib:
         cacher = self.cacher_sim(simidx)
         if not cacher.is_cached(fn) or recache:
             plmin = self.get_plm_input(simidx, use_cache=cache_plm)
-            # plmit = self.plms[simidx][itr]
             plmit = self.get_plm(simidx, itr)
             cpp_itXin = self.get_cl(plmit, plmin)
             cacher.cache(fn, cpp_itXin)
@@ -326,7 +268,6 @@ class cpp_sims_lib:
             if sub_mf:
                 assert mf_sims is not None, "Please provide mf_sims"
                 if splitMF:
-                    # Nmf = len(mf_sims)
                     mf_sims_1 = mf_sims[::2]
                     mf_sims_2 =  mf_sims[1::2]
                     mf1 = self.get_mf(itr, mf_sims_1, simidx=simidx, use_cache=True, verbose=False)
@@ -350,17 +291,11 @@ class cpp_sims_lib:
                 simidx: index of sim to consider
                 qeresp: Response of the QE, if None use the default one given by get_qe_resp
         """
-        # if qe_version is None:
-        #     qe_version = self.qe_version
         if qeresp is None:
             #!FIXME: Check the version here to have the ivfs nocut in response
             qeresp = self.get_qe_resp(recache=recache)
         cppqe = self.get_cpp_qe_raw(simidx, splitMF, recache, mc_sims_mf) * utils.cli(qeresp)**2
         return cppqe
-
-    def get_cpp_qe_qcl(self, simidx):
-        """Get the cached Cpp QE from run_qlms.py"""
-        return self.qcls_dd.get_sim_qcl(self.k, simidx)
 
     def get_cpp_qe_raw(self, simidx, splitMF=True, recache=False, mc_sims_mf=None, fn_cpp_qe=None, verbose=False):
         """Returns unromalized Cpp QE"""
@@ -369,19 +304,15 @@ class cpp_sims_lib:
             fn_cpp_qe = 'cpp_qe_raw' + splitMF*'_splitMF' + self.qe_version
             if mc_sims_mf is not None:
                 fn_cpp_qe += ('_'+ mchash(mc_sims_mf))
-        # print(fn_cpp_qe)
         
         cacher = self.cacher_sim(simidx)
-        # print(cacher.lib_dir)
         
         if not cacher.is_cached(fn_cpp_qe) or recache:
-            # plmqe  = _qlms_dd.get_sim_qlm(self.k, int(simidx))  #Unormalized quadratic estimate
             plmqe = self.get_plm_qe(simidx, verbose=verbose, recache=recache)
             if mc_sims_mf is None:
                 mc_sims_mf = self.param.mc_sims_mf_it0
             # QE mean-field
             if splitMF:
-                # Nmf = len(self.param.mc_sims_mf_it0)
                 mf_sims_1 =  np.unique(mc_sims_mf[::2])
                 mf_sims_2 =  np.unique(mc_sims_mf[1::2])
                 mf0_1 = self.get_mf0(simidx, mf_sims=mf_sims_1, verbose=verbose)
@@ -467,11 +398,9 @@ class cpp_sims_lib:
                     # We dont want to include the sim we consider in the mean-field.
                     if verbose:
                         print(f"Removing sim {simid} from MF estimate")
-                        # print(Nmf)
                     mc_sims_less = np.delete(mc_sims_less, np.where(mc_sims_less==simid))
                     fn = get_fn(mc_sims_less)
                     if not cacher.is_cached(fn) or recache:
-                        # MF = (MF - self.get_plm(simidx, itmax, use_cache=use_cache) / Nmf) * (Nmf / (Nmf - 1.))
                         MF = (Nmf * MF - self.get_plm(simid, itmax, use_cache=use_cache)) / (Nmf - 1.)
                         cacher.cache(fn, MF)
                     MF = cacher.load(fn)
@@ -521,9 +450,6 @@ class cpp_sims_lib:
             N0: (un) normalised N0 bias
             N1 (un) normalised N1 bias
         """
-        # if ivfs is None:
-        #     ivfs = self.ivfs
-        # if qe_version is None and ivfs is None:
         
         version = self.qe_version 
         ivfs = self.ivfs
@@ -532,9 +458,6 @@ class cpp_sims_lib:
             'tt': ivfs.get_ftl(),
             'ee': ivfs.get_fel(),
             'bb': ivfs.get_fbl()}
-            # 'te': utils.cli(self.param.cls_len['te'])}
-            # 'te': np.zeros_like(ivfs.get_fbl())}
-            
 
         resp_qe = self.get_qe_resp(recache=recache, resp_gradcls=resp_gradcls)
         if self.n0n1_libdir is None:
@@ -543,7 +466,6 @@ class cpp_sims_lib:
             cacher = cachers.cacher_npy(self.n0n1_libdir)
             
         fn_n0 = 'n0_qe_{}'.format(self.k) + version
-        # print(fn_n0)
         if not cacher.is_cached(fn_n0) or recache:
             print(f'Computing N0 {fn_n0}')
             cls_dat = {spec: utils.cli(fal_sepTP[spec]) for spec in ['tt', 'ee', 'bb']}
@@ -560,7 +482,6 @@ class cpp_sims_lib:
         
         if n1fft:
             dl = 50
-            # n1_Ls = np.arange(50, (self.param.lmax_qlm // 50) * 50  + 50, 50)
             n1_Ls = np.arange(50, self.param.lmax_qlm , dl)
             # n1_fft builds the QE legs from the filter keys: keep only the fields of this QE
             # (e.g. a T filter adds T terms to the 'p_p' N1 through C^TE)
@@ -586,7 +507,6 @@ class cpp_sims_lib:
         if normalize is False:
             return NG, _n1
         else:
-            # resp_qe = self.get_qe_resp(resp_gradcls)
             return NG*utils.cli(resp_qe)**2, _n1*utils.cli(resp_qe)**2
 
     def get_iterbiases(self, lmin_ivf, lib_dir, use_grad_cls=False):
@@ -673,7 +593,6 @@ class cpp_sims_lib:
                 wf = self.get_cpp_itXinput(simidx, itr,cache_plm=cache_plm) * utils.cli(self.get_cpp_input(simidx, cache_plm=cache_plm)) / self.fsky2
             else:
                 plmin = self.get_plm_input(simidx, use_cache=cache_plm)
-                # plmit = self.plms[simidx][itr]
                 mf = self.get_mf(itr, mc_sims, simidx, use_cache=True)
                 plmit = self.get_plm(simidx, itr, use_cache=True) - mf
                 cpp_itXin = self.get_cl(plmit, plmin)
@@ -711,8 +630,6 @@ class cpp_sims_lib:
             print(fn_weff)
         if np.any([not self.cacher_param.is_cached(fn) for fn in [fn_weff, fn_wfspline]]) or recache:
             wf_fid = self.get_wf_fid(itmax_fid, version=version)
-            # print(f'I use {nsims} sims to estimate the effective WF')
-            # print(fn_weff)
             wfsims_bias = np.zeros([nsims, len(wf_fid)])
             for isim in range(nsims):
                 if verbose: print(f'wf eff {isim}/{nsims-1}')
@@ -741,7 +658,6 @@ class cpp_sims_lib:
         """
         R_eff = np.zeros(self.lmax_qlm+1)
         for simidx in simidxs:
-            # print(f'Getting QE response for sim {simidx}')
             R_eff += self.get_qe_resp_for_sim(simidx)
         R_eff /= len(simidxs)
         if do_spline:
@@ -749,7 +665,6 @@ class cpp_sims_lib:
             R_spl = np.ones(self.lmax_qlm+1) * R_eff
             if lmax_interp is None: lmax_interp=self.lmax_qlm
             ells = np.arange(lmin_interp, lmax_interp+1)
-            # R_spl[ells] = spline(ells, R_eff[ells], k=k, s=s)(ells)
             R_spl[ells] = resp_qe[ells] * spline(ells, R_eff[ells] * cli(resp_qe[ells]), k=k, s=s)(ells)
             R_eff = R_spl
         return R_eff
@@ -775,8 +690,6 @@ class cpp_sims_lib:
         while rdn0_computed:      
             outputdir = rdn0_cs.output_sim(self.k, self.param.suffix, idx)
             fn = opj(outputdir, rdn0_cs.fn_cls_dsss(itr, mcs, Nroll))
-            # print(fn)
-            # fn = opj(outputdir, 'cls_dsss.dat')
             try:
                 np.loadtxt(fn)
                 idx +=1
@@ -811,14 +724,10 @@ class cpp_sims_lib:
         Reff_Spline = np.ones(self.lmax_qlm+1) * r_gg_fid
         if lmax_interp is None: lmax_interp=self.lmax_qlm
         ells = np.arange(lmin_interp, lmax_interp+1)
-        # Reff_Spline[ells] = r_gg_fid[ells] * spline(ells, rdn0[ells] * utils.cli(r_gg_fid[ells]), k=k, s=s)(ells)
         if dospline:
             Reff_Spline[ells] = r_gg_fid[ells] * spline(ells, rdn0[ells] /self.fsky4 * utils.cli(r_gg_fid[ells]), k=k, s=s)(ells)
-            # Reff_Spline[ells] = r_gg_fid[ells] * spline(ells, rdn0[ells]  * utils.cli(r_gg_fid[ells]), k=k, s=s)(ells)
         else:
             Reff_Spline = rdn0 /self.fsky4
-        # kR_eff = np.zeros(4001)
-        # R_eff  = r_gg_fid * Reff_Spline
         return Reff_Spline
 
     def get_qe_Reff(self, rfid=None, dospline=True, lmin_interp=0, lmax_interp=None, k=3, s=None,  Ndatasims=40, Nmcsims=100, Nroll=10):
@@ -866,7 +775,6 @@ class cpp_sims_lib:
         fn = opj(outputdir, rdn0_cs.fn_cls_dsss(itr, mcs, Nroll, rdn0tol))
         print(fn)
         if not os.path.exists(fn) or recache:
-            # assert 0, f'Run the rdn0_cs script to get RDN0 for map idx {idx}' 
             itlibdir = self.param.libdir_iterators(self.k, idx, self.version, tol)
             ss_dict =  rdn0_cs._ss_dict(mcs, Nroll)
             rdn0_cs.export_dsss(itr, self.k, itlibdir, self.param.suffix, idx, self.version, ss_dict, mcs, Nroll)
@@ -889,8 +797,6 @@ class cpp_sims_lib:
         """
         print(rdn0tol)
         rdn0, _, _ = self.load_rdn0_map(idx, itr, mcs, Nroll, tol=5., rdn0tol=rdn0tol, recache=recache)
-        # assert self.itmax == 15, "Need to check if the exported RDN0 correspond to the same iteration as the Cpp MAP" 
-        #FIXME  maybe not relevant if everything is converged ?
         RDN0 = rdn0[:self.lmax_qlm+1]
         
         if normalize:
@@ -931,7 +837,6 @@ class cpp_sims_lib:
             Nroll: the allocation of i, j sims is done with j = i+1, by batches of Nroll 
             use_parfile: Ignore custom settings and use the definition of the MC sims in the parameter file (see qlms_ss library)
         """
-        # mcn0 = 2* self.parfile.qcls_ss.get_sim_stats_qcl(self.k1, mcs, k2=self.k2).mean()
 
         if use_old_files:
             mcn0 = rdn0_cs.get_mcn0_qe(self.param, self.k, Ndatasims=Ndatasims, Nmcsims=Nmcsims, Nroll=Nroll, use_parfile=use_parfile)
@@ -984,7 +889,6 @@ class cpp_sims_lib:
     def get_nsims_itmax(self, itmax):
         """Return the number of simulations reconstructed up to itmax"""
         nsim = 0
-        # while statics.rec.maxiterdone(self.libdir_sim(nsim)) >= itmax:
         while statics.rec.is_iter_done(self.libdir_sim(nsim), itmax):
             nsim+=1
         return nsim
@@ -992,7 +896,6 @@ class cpp_sims_lib:
     def get_idx_sims_done(self, itmax=15):
         isdone = [False]*5000
         for i in range(5000):
-            # if self.maxiterdone(i) ==itmax:
             isdone[i] = statics.rec.is_iter_done(self.libdir_sim(i), itmax)
         return isdone
 
@@ -1046,14 +949,9 @@ class cpp_sims_lib:
 
         if plm_shuffle is None:
             plm_shuffle = cppsim_shuffle.param.plm_shuffle
-        Nmf = len(mf_sims)
-        # mf_sims_1 = mf_sims[:int(Nmf/2)]
-        # mf_sims_2 = mf_sims[int(Nmf/2):]
 
         mf_sims_1 =  np.unique(mf_sims[::2])
         mf_sims_2 =  np.unique(mf_sims[1::2])
-        # print(mf_sims_1)
-        # print(mf_sims_2)
         
         if lmax is None: lmax = self.lmax_qlm
         if lmin is None: lmin = 2
@@ -1099,7 +997,6 @@ class cpp_sims_lib:
             _cpp10 = cacher.load(fn_cpp_map_cross)
             _cpp10_qe = cacher.load(fn_cpp_qe_cross)
             _cpp_in = cppsim_shuffle.get_cpp_input(idx)
-            # _cpp_in = cppsim.cpp_fid[:len(_cpp10)]
             f = lambda x : x
             if get_resp_corr: 
                 f = lambda x : np.sqrt(x)
@@ -1191,7 +1088,6 @@ class cpp_sims_lib:
         nbin = len(edges) -1 
         bnd_map_rdrat =  stats(nbin, xcoord=ellb, docov=True)
         bnd_map_n0rat =  stats(nbin, xcoord=ellb, docov=True)
-        bnd_delta_map =  stats(nbin, xcoord=ellb, docov=True)
 
         for i in range(nsims):
             cpp_map = self.get_cpp(i, itr, sub_mf=sub_mf, mf_sims=mc_sims, splitMF=True)
@@ -1201,20 +1097,12 @@ class cpp_sims_lib:
             map_rd_rat = (cpp_map*utils.cli(wf_it)**2 /self.fsky4 - cpp_input) *cli(RDN0_map +N1_map)
             map_n0_rat = (cpp_map*utils.cli(wf_it)**2 /self.fsky4 - cpp_input) *cli(N0_map +N1_map)
             
-            dmap = (cpp_map*utils.cli(wf_it)**2 / self.fsky4  - N1_map - RDN0_map) * utils.cli(cpp_input)
-            
             bnd_map_rdrat.add(bnd(map_rd_rat,  lmin, lmax, edges)[1])
             bnd_map_n0rat.add(bnd(map_n0_rat,  lmin, lmax, edges)[1])
-            bnd_delta_map.add(bnd(dmap,  lmin, lmax, edges)[1])
 
-        bias_map_resp = {}
-        bias_map_n0resp = {}
-        bias_dmap = {}
         bias_map_resp  = spline(ellb, bnd_map_rdrat.mean(), k=k, s=s)(np.arange(self.lmax_qlm+1))
         bias_map_n0resp  = spline(ellb, bnd_map_n0rat.mean(), k=k, s=s)(np.arange(self.lmax_qlm+1))
-        bias_dmap = spline(ellb, bnd_delta_map.mean(), k=k, s=s)(np.arange(self.lmax_qlm+1))
 
-        # return (bnd_map_n0rat, bias_map_n0resp), (bnd_map_rdrat, bias_map_resp), (bnd_delta_map, bias_dmap)
         if use_rdn0:
             return bnd_map_rdrat, bias_map_resp
         else:
@@ -1259,7 +1147,6 @@ class cpp_sims_lib:
 
 
         for i in range(nsims_qe_rd):
-            # i+=140
             _cpp_qe = self.get_cpp_qe_raw(i, splitMF=True)    
             rdn0_qe= self.get_rdn0_qe(i, 40, 100, 10)[0]
             
@@ -1268,36 +1155,3 @@ class cpp_sims_lib:
             bnd_qe_rd.add(bnd(cpp_qe_rd,  lmin, lmax, edges, weight=w)[1])   
 
         return bnd_qe.cov(), bnd_map.cov(), bnd_qe_rd.cov(), bnd_map_rd.cov()
-
-
-
-    # def get_mf_it(self, simidx, itr, tol, ret_alm=False, verbose=False):
-    #     tol_iter  = 10 ** (- tol) 
-    #     cacher = self.cacher_sim(simidx)
-    #     fn_mf1 = 'mf1_it{}'.format(itr)
-    #     fn_mf2 = 'mf2_it{}'.format(itr)
-    #     if not cacher.is_cached(fn_mf1) or not cacher.is_cached(fn_mf2):
-    #         if verbose:
-    #             print('Starting to estimate MF for it {} from sim {}'.format(itr, simidx))
-    #         itlib = self.get_itlib_sim(simidx)
-    #         filtr = itlib.filter
-    #         filtr.set_ffi(itlib._get_ffi(itr)) # load here the phi map you want 
-    #         chain_descr = self.param.chain_descrs(self.param.lmax_unl, tol_iter)
-    #         mchain = multigrid.multigrid_chain(itlib.opfilt, chain_descr, itlib.cls_filt, itlib.filter)
-    #         MF1 = filtr.get_qlms_mf(0, filtr.ffi.pbgeom, mchain, cls_filt=itlib.cls_filt)
-    #         MF2 = filtr.get_qlms_mf(0, filtr.ffi.pbgeom, mchain, cls_filt=itlib.cls_filt)
-    #         cacher.cache(fn_mf1, MF1)
-    #         cacher.cache(fn_mf2, MF2)
-    #     MF1 = cacher.load(fn_mf1)
-    #     MF2 = cacher.load(fn_mf2)
-    #     fn_mf = 'cpp_mf_it{}'.format(itr)
-    #     fn_mf_mc = 'cpp_mf_mcnoise_it{}'.format(itr)
-    #     if not cacher.is_cached(fn_mf) or not cacher.is_cached(fn_mf_mc):
-    #         norm = self.param.qresp.get_response('p_p', self.param.lmax_ivf, 'p', self.param.cls_unl, self.param.cls_unl,  {'e': self.param.fel_unl, 'b': self.param.fbl_unl, 't':self.param.ftl_unl}, lmax_qlm=self.param.lmax_qlm)[0]
-    #         cpp_mf = alm2cl(MF1[0], MF2[0], self.lmax_qlm, self.mmax_qlm, None) / norm ** 2
-    #         cpp_mf_mc = alm2cl(MF1[0], MF1[0], self.lmax_qlm, self.mmax_qlm, None) / norm ** 2
-    #         cacher.cache(fn_mf, cpp_mf)
-    #         cacher.cache(fn_mf_mc, cpp_mf_mc)
-    #     cpp_mf = cacher.load(fn_mf)
-    #     cpp_mf_mc = cacher.load(fn_mf_mc)
-    #     return (cpp_mf, cpp_mf_mc) if not ret_alm else (cpp_mf, cpp_mf_mc,MF1, MF2)
