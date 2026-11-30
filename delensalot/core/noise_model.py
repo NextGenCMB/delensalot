@@ -38,6 +38,11 @@ class NoiseModel:
         assert np.all((fp == 0) | (fp == 1)), "footprint must be binary"
         return fp
 
+    @property
+    def is_isotropic(self):
+        """Homogeneous full-sky noise: N^-1 is diagonal in harmonic space too."""
+        return self.footprint_fn is None and self.rhits_fn is None and self.niv_maps is None
+
     def _factors(self, key):
         """List of factors whose product is one plancklens ninv entry."""
         if self.niv_maps is not None:

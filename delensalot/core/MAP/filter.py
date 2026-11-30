@@ -231,7 +231,7 @@ class Filter_3d:
         teblm = self.beam_operator.act(teblm, adjoint=False)
         assert len(teblm) == 3, len(teblm)
 
-        if self.sky_coverage == 'full':
+        if self.inv_operator.noise_model.is_isotropic:
             teblm = self.inv_operator.act(teblm, adjoint=False)
         else:
             lm_max = self.inv_operator.lm_max
@@ -267,7 +267,7 @@ class Filter_3d:
         teblm = self.beam_operator.act(teblm, adjoint=False)
         assert len(teblm) == 3, len(teblm)
 
-        if self.sky_coverage == 'full':
+        if self.inv_operator.noise_model.is_isotropic:
             teblm = self.inv_operator.act(teblm, adjoint=False)
         else:
             lm_max = self.inv_operator.lm_max

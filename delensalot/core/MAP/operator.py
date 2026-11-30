@@ -413,7 +413,7 @@ class Beam:
     
 
 class InverseNoiseVariance(Operator):
-    def __init__(self, nlev, lm_max, niv_desc, geom_lib, geominfo, transferfunction, libdir, sht_tr, spectrum_type=None, OBD=None, obd_rescale=None, obd_libdir=None, filtering_type=None, data_key=None):
+    def __init__(self, nlev, lm_max, niv_desc, geom_lib, geominfo, transferfunction, libdir, sht_tr, spectrum_type=None, OBD=None, obd_rescale=None, obd_libdir=None, filtering_type=None, data_key=None, noise_model=None):
         super().__init__(libdir)
         self.ID = 'inoise'
         self.data_key = data_key
@@ -422,40 +422,39 @@ class InverseNoiseVariance(Operator):
         self.nlev = nlev
         self.colored_noise = isinstance(nlev['T'], np.ndarray) or isinstance(nlev['P'], np.ndarray)
         self.lm_max = lm_max
-        nivkeys_sorted = ['t', 'e', 'b']
-        self.niv = [read_map(niv_desc[key]) for key in nivkeys_sorted] # NOTE niv is always TT, QQ, UU
+        self.noise_model = noise_model
+        self.niv_t = read_map(noise_model.niv_desc('T')[0])
+        self.niv_p = [read_map(e) for e in noise_model.niv_desc('P')]   # 1 entry (QQ = UU) or 3 (QQ, QU, UU)
         self.transferfunction = transferfunction
         spectrum_type = spectrum_type
         OBD = OBD
 
         self.sht_tr = sht_tr
         self.filtering_type = filtering_type
-        self.n1tebl = [
-            cli(_extend_cl(self.nlev['T']**2, lm_max[0])) * (180 * 60 / np.pi) ** 2 if data_key in ['tp', 'tt'] else np.zeros(shape=lm_max[0]+1),
-            1.0*cli(_extend_cl(self.nlev['P']**2, lm_max[0])) * (180 * 60 / np.pi) ** 2 if data_key in ['p', 'ee', 'eb', 'tp'] else np.zeros(shape=lm_max[0]+1),
-            1.0*cli(_extend_cl(self.nlev['P']**2, lm_max[0])) * (180 * 60 / np.pi) ** 2 if data_key in ['p', 'ee', 'eb', 'tp'] else np.zeros(shape=lm_max[0]+1)]
+        n1 = lambda nlev_, on: np.full(lm_max[0] + 1, (180 * 60 / np.pi / nlev_) ** 2) if on else np.zeros(lm_max[0] + 1)
+        self.n1tebl = [n1(noise_model.nlev_patch('T'), data_key in ['tp', 'tt']),
+                       n1(noise_model.nlev_patch('P'), data_key in ['p', 'ee', 'eb', 'tp']),
+                       n1(noise_model.nlev_patch('P'), data_key in ['p', 'ee', 'eb', 'tp'])]
         self.template = None
 
     @log_on_start(logging.DEBUG, "InverseNoiseVariance", logger=log)
     # @log_on_end(logging.DEBUG, "InverseNoiseVariance done", logger=log)
     def act(self, obj, adjoint=False):
         # TODO "operatorise" this function. If OBD activated, and spectrum_type is non-white, more opertations are needed in here
-        if obj.dtype in (np.complex64, np.complex128): # NOTE this is full sky isotropic run (we run things on alms)
-            # adjoint = forward, as inv operator is real
+        if obj.dtype in (np.complex64, np.complex128):
+            # NOTE alm input: exact only for isotropic noise; the isotropic MAP approximation uses it on purpose
+            assert self.filtering_type == 'isotropic' or self.noise_model.is_isotropic, \
+                "alm data with anisotropic noise: the anisotropic N^-1 would be silently ignored"
             return np.array([almxfl(o, self.n1tebl[oi], len(self.n1tebl[oi])-1, False) for oi, o in enumerate(obj)])
         else:
-            obj[0] *= self.niv[0]
-            obj[1:] *= self.niv[1]
-            if False: # TODO if noise inverse variance maps are TT,QQ,UU,QU, need to catch it here
-                assert 0, "implement if needed"
-                assert self.template is None
-                qmap, umap = obj[1], obj[2]
-                qmap_copy = qmap.copy()
-                qmap *= self.niv[1]
-                qmap += self.niv[2] * umap
-                umap *= self.niv[2]
-                umap += self.niv[1] * qmap_copy
-                del qmap_copy
+            obj[0] *= self.niv_t
+            if len(self.niv_p) == 1:    # QQ = UU, QU = 0
+                obj[1] *= self.niv_p[0]
+                obj[2] *= self.niv_p[0]
+            else:                       # QQ, QU, UU, as plancklens opfilt_pp.apply_map
+                q = obj[1].copy()
+                obj[1] = self.niv_p[0] * obj[1] + self.niv_p[1] * obj[2]
+                obj[2] = self.niv_p[2] * obj[2] + self.niv_p[1] * q
 
             tlm = self.geom_lib.adjoint_synthesis(obj[0], 0, *self.lm_max, self.sht_tr, apply_weights=False)
             eblm = self.geom_lib.adjoint_synthesis(obj[1:], 2, *self.lm_max, self.sht_tr, apply_weights=False)
@@ -508,10 +507,8 @@ class InverseNoiseVariance(Operator):
             # print(f"inside get_ftebl: ", transferfunction[1].shape, self.lm_max, self.n1tebl[1].shape, ret_e.shape, transferfunction[1])
             return [ret_t, ret_e, ret_b]
 
-        nlev_ftl = 10800. / np.sqrt(np.sum(read_map(self.niv[0])) / (4.0 * np.pi)) / np.pi
-        # NOTE analog to main branch, I only take niv[1] here assuming QQ = UU. Otherwise I need to take into account QU cross as well
-        nlev_febl = 10800. / np.sqrt((np.sum(read_map(self.niv[1]))) / (4.0 * np.pi)) / np.pi
-        # nlev_febl = 10800. / np.sqrt((0.5 * np.sum(read_map(self.niv[1])) + 0.5 * np.sum(read_map(self.niv[2]))) / (4.0 * np.pi)) / np.pi
+        nlev_ftl = self.noise_model.nlev_harmonic_diag('T')
+        nlev_febl = self.noise_model.nlev_harmonic_diag('P')     # 0.5 (QQ + UU) for 3 entries
         log.debug('Using nlevp %.2f amin'%nlev_febl)
         niv_cl_t = transferfunction[0] ** 2 / (nlev_ftl/ 180. / 60. * np.pi) ** 2
         niv_cl_e = transferfunction[1] ** 2 / (nlev_febl/ 180. / 60. * np.pi) ** 2

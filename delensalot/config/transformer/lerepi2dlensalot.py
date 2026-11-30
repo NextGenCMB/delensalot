@@ -24,6 +24,7 @@ from delensalot.core.MAP import curvature, operator
 from delensalot.core.MAP.filter import Filter_3d as Filter
 from delensalot.core.MAP.handler import Likelihood, Minimizer
 from delensalot.core.MAP.gradient import Gradient, BirefringenceGradientSub, LensingGradientSub, GradSub
+from delensalot.core.noise_model import NoiseModel
 
 from delensalot.config.config_helper import PLANCKLENS_keys, generate_plancklenskeys, filter_secondary_and_component
 from delensalot.config.metamodel import DEFAULT_NotAValue as DNaV
@@ -344,9 +345,12 @@ class l2base_Transformer:
         dl.rhits_normalised_fn = nm.rhits_normalised if isinstance(nm.rhits_normalised, str) else None
         dl.nlev = nm.nlev
         dl.mask_fn = cf.analysis.mask_fn
-        f = lambda x: utils_plancklens.get_niv_desc(nm.nlev, nm.geominfo, dl.nivjob_geomlib, np.load(dl.rhits_normalised_fn) if isinstance(nm.rhits_normalised, str) else None, dl.mask_fn, mode=x)
-        buff_eb = f('P')
-        buff_t = f('T')
+        _given = lambda x: x is not None and not (isinstance(x, int) and x == DEFAULT_NotAValue)
+        niv_maps = {'T': nm.nivt_map, 'P': nm.nivp_map} if (_given(nm.nivt_map) and _given(nm.nivp_map)) else None
+        dl.noise_model = NoiseModel(nm.geominfo, nm.nlev, footprint_fn=dl.mask_fn, rhits_fn=dl.rhits_normalised_fn, niv_maps=niv_maps)
+        # NOTE transition: consumers still read niv_desc; one entry each (QQ = UU)
+        buff_t = dl.noise_model.niv_desc('T')[0]
+        buff_eb = dl.noise_model.niv_desc('P')[0]
         if "_" in dl.estimator_key:
             dl.data_key = cf.analysis.estimator_key.split('_')[1]
         else:
@@ -499,10 +503,8 @@ class l2delensalotjob_Transformer(l2base_Transformer):
             os.makedirs(opj(libdir, "estimate/"), exist_ok=True)
             os.makedirs(opj(libdir, "filter/"), exist_ok=True)
 
-            niv = operator.InverseNoiseVariance(**dl.inv_operator_desc)
-            beam_op = operator.Beam(
-                {"transferfunction": dl.transferfunction, "lm_max": dl.lm_max_sky, "data_key": dl.data_key}
-            )
+            niv = operator.InverseNoiseVariance(**{**dl.inv_operator_desc, 'noise_model': dl.noise_model, 'filtering_type': cf.maprec.filtering_type})
+            beam_op = operator.Beam({"transferfunction": dl.transferfunction, "lm_max": dl.lm_max_sky, "data_key": dl.data_key})
             add_op = operator.Add({})
 
             SecondaryRegistry.register("lensing", _op_builder_lensing, _grad_builder_lensing)
