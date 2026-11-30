@@ -1,9 +1,9 @@
-"""unit test: libraries of MAP estimates and of their spectra (delensalot.utility.map_qcls).
+"""unit test: libraries of MAP estimates and of their spectra (delensalot.utility.map_cls).
 
 Runs on fake iterator directories, laid out as cs_iterator writes them: phi_plm_it000.npy and the steps
 hessian/rlm_sn_{k}_p.npy, whose sum gives the estimate at later iterations.
 
-    python3 -m unittest tests.test_unit_map_qcls
+    python3 -m unittest tests.test_unit_map_cls
 """
 import os
 import tempfile
@@ -12,7 +12,7 @@ import unittest
 import healpy as hp
 import numpy as np
 
-from delensalot.utility.map_qcls import InputPlms, MapPlms, MapQcls, QePlms, ShuffledPlms
+from delensalot.utility.map_cls import InputPlms, MapPlms, MapCls, QePlms, ShuffledPlms
 from delensalot.utility.utils_hp import Alm
 
 LMAX = 20
@@ -150,7 +150,7 @@ class TestOtherLibraries(_Base):
                                    self.runs.mean([i for i in range(NSIMS) if i != 3], 1))
 
 
-class TestMapQcls(_Base):
+class TestMapCls(_Base):
     def setUp(self):
         super().setUp()
         self.plms = MapPlms(self.runs.libdir, LMAX)
@@ -158,33 +158,33 @@ class TestMapQcls(_Base):
         self.inputs = InputPlms(lambda i: self.inputs_full[i], LMAX)
 
     def test_auto_spectrum(self):
-        qcls = MapQcls(self.dir('cls'), self.plms, self.plms, mc_sims_mf=np.arange(NSIMS), fsky=0.5)
+        cls_lib = MapCls(self.dir('cls'), self.plms, self.plms, mc_sims_mf=np.arange(NSIMS), fsky=0.5)
         idx, itr = 3, 2
         # leg A: mean field of sims 0, 2, 4, 6; leg B: of sims 1, 5, 7 (sim 3 itself is left out)
         a = self.runs.plm(idx, itr) - self.runs.mean([0, 2, 4, 6], itr)
         b = self.runs.plm(idx, itr) - self.runs.mean([1, 5, 7], itr)
-        np.testing.assert_allclose(qcls.get_sim_qcl(idx, itr), hp.alm2cl(a, b) / 0.5)
-        self.assertTrue(os.path.exists(os.path.join(self.dir('cls'), 'qcl_it002_sim0003.npy')))
-        np.testing.assert_allclose(qcls.get_sim_qcl(idx, itr, lmax=10), hp.alm2cl(a, b)[:11] / 0.5)
+        np.testing.assert_allclose(cls_lib.get_sim_cl(idx, itr), hp.alm2cl(a, b) / 0.5)
+        self.assertTrue(os.path.exists(os.path.join(self.dir('cls'), 'cl_it002_sim0003.npy')))
+        np.testing.assert_allclose(cls_lib.get_sim_cl(idx, itr, lmax=10), hp.alm2cl(a, b)[:11] / 0.5)
 
     def test_cross_with_input_and_stats(self):
-        qcls = MapQcls(self.dir('cls_in'), self.plms, self.inputs, mc_sims_mf=np.arange(NSIMS), split_mf=False)
+        cls_lib = MapCls(self.dir('cls_in'), self.plms, self.inputs, mc_sims_mf=np.arange(NSIMS), split_mf=False)
         idx, itr = 5, ITMAX
         a = self.runs.plm(idx, itr) - self.runs.mean([i for i in range(NSIMS) if i != idx], itr)
         b = _cut(self.inputs_full[idx], LMAX + 10)
-        np.testing.assert_allclose(qcls.get_sim_qcl(idx, itr), hp.alm2cl(a, b))
-        stats = qcls.get_sim_stats_qcl(itr, range(NSIMS))
+        np.testing.assert_allclose(cls_lib.get_sim_cl(idx, itr), hp.alm2cl(a, b))
+        stats = cls_lib.get_sim_stats_cl(itr, range(NSIMS))
         self.assertEqual(stats.N, NSIMS)
-        np.testing.assert_allclose(stats.mean(), np.mean([qcls.get_sim_qcl(i, itr) for i in range(NSIMS)], axis=0))
+        np.testing.assert_allclose(stats.mean(), np.mean([cls_lib.get_sim_cl(i, itr) for i in range(NSIMS)], axis=0))
 
     def test_settings_are_checked(self):
         lib_dir = self.dir('cls_check')
-        MapQcls(lib_dir, self.plms, self.plms, mc_sims_mf=np.arange(NSIMS))
-        MapQcls(lib_dir, self.plms, self.plms, mc_sims_mf=np.arange(NSIMS), fsky=0.3)  # fsky is not cached
+        MapCls(lib_dir, self.plms, self.plms, mc_sims_mf=np.arange(NSIMS))
+        MapCls(lib_dir, self.plms, self.plms, mc_sims_mf=np.arange(NSIMS), fsky=0.3)  # fsky is not cached
         with self.assertRaises(ValueError):
-            MapQcls(lib_dir, self.plms, self.plms, mc_sims_mf=np.arange(NSIMS - 2))
+            MapCls(lib_dir, self.plms, self.plms, mc_sims_mf=np.arange(NSIMS - 2))
         with self.assertRaises(ValueError):
-            MapQcls(lib_dir, self.plms, self.inputs, mc_sims_mf=np.arange(NSIMS))
+            MapCls(lib_dir, self.plms, self.inputs, mc_sims_mf=np.arange(NSIMS))
 
 
 if __name__ == "__main__":

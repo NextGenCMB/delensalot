@@ -8,17 +8,17 @@ Modelled on plancklens' qest.library and qecl.library, for the outputs of the MA
                    param.lmax_qlm, param.mmax_qlm, lib_dir=opj(TEMP, 'map_plms'))
     inputs = InputPlms(param.sims.sims_cmb_len.get_sim_plm, param.lmax_qlm, param.mmax_qlm)
 
-    cls_map = MapQcls(opj(TEMP, 'cls_map'), plms, plms, mc_sims_mf=np.arange(100, 200), fsky=fsky)
-    cls_map.get_sim_qcl(idx, itr)                  # MAP spectrum of sim idx at iteration itr
-    cls_map.get_sim_stats_qcl(itr, np.arange(100)).mean()
+    cls_map = MapCls(opj(TEMP, 'cls_map'), plms, plms, mc_sims_mf=np.arange(100, 200), fsky=fsky)
+    cls_map.get_sim_cl(idx, itr)                  # MAP spectrum of sim idx at iteration itr
+    cls_map.get_sim_stats_cl(itr, np.arange(100)).mean()
 
-    cls_map_in = MapQcls(opj(TEMP, 'cls_map_in'), plms, inputs, mc_sims_mf=np.arange(100, 200), split_mf=False)
-    cls_in = MapQcls(opj(TEMP, 'cls_in'), inputs, inputs)
+    cls_map_in = MapCls(opj(TEMP, 'cls_map_in'), plms, inputs, mc_sims_mf=np.arange(100, 200), split_mf=False)
+    cls_in = MapCls(opj(TEMP, 'cls_in'), inputs, inputs)
 
 A library of estimates is any object with get_sim_plm(idx, itr), get_sim_plm_mf(itr, mc_sims, exclude),
 hashdict() and the attributes lmax_qlm, mmax_qlm: MapPlms (MAP iterations), InputPlms (input lensing
 potential), QePlms (quadratic estimates of a plancklens qest library) and ShuffledPlms (remapped sim
-indices). MapQcls takes any two of them.
+indices). MapCls takes any two of them.
 
 The spectra are mean-field subtracted and divided by fsky, but not normalised: dividing by the
 Wiener filter or response, and subtracting the biases, is left to the caller.
@@ -309,7 +309,7 @@ class ShuffledPlms:
         return self.plms.get_sim_plm_mf(itr, remap(mc_sims), exclude=remap(exclude))
 
 
-class MapQcls:
+class MapCls:
     """Cross-spectra, sim by sim, of the estimates of two libraries: like plancklens.qecl.library.
 
     The spectrum of sim idx at iteration itr is the cross-spectrum of (A - MF_A) and (B - MF_B), with A, B
@@ -345,31 +345,31 @@ class MapQcls:
         _check_hashdict(lib_dir, self.hashdict())
 
     def hashdict(self) -> dict:
-        return {'type': 'MapQcls', 'plmsA': self.plmsA.hashdict(), 'plmsB': self.plmsB.hashdict(),
+        return {'type': 'MapCls', 'plmsA': self.plmsA.hashdict(), 'plmsB': self.plmsB.hashdict(),
                 'mc_sims_mfA': pl_utils.mchash(self.mc_sims_mfA), 'mc_sims_mfB': pl_utils.mchash(self.mc_sims_mfB)}
 
-    def get_sim_qcl(self, idx: int, itr: int, lmax: Optional[int] = None, recache: bool = False) -> np.ndarray:
+    def get_sim_cl(self, idx: int, itr: int, lmax: Optional[int] = None, recache: bool = False) -> np.ndarray:
         """Mean-field subtracted cross-spectrum of sim idx at iteration itr, divided by fsky.
 
         itr is ignored by the InputPlms and QePlms legs; use e.g. itr=0 for QE spectra.
         """
         idx, itr = int(idx), int(itr)
-        fn = os.path.join(self.lib_dir, f'qcl_it{itr:03d}_sim{idx:04d}.npy')
+        fn = os.path.join(self.lib_dir, f'cl_it{itr:03d}_sim{idx:04d}.npy')
         if recache or not os.path.exists(fn):
             plmA = self.plmsA.get_sim_plm(idx, itr) - self.plmsA.get_sim_plm_mf(itr, self.mc_sims_mfA, exclude=[idx])
             plmB = self.plmsB.get_sim_plm(idx, itr) - self.plmsB.get_sim_plm_mf(itr, self.mc_sims_mfB, exclude=[idx])
             np.save(fn, alm2cl(plmA, plmB, self.lmax_qlm, self.mmax_qlm, None))
-        qcl = np.load(fn)
-        return (qcl if lmax is None else qcl[:lmax + 1]) / self.fsky
+        cl = np.load(fn)
+        return (cl if lmax is None else cl[:lmax + 1]) / self.fsky
 
-    def get_sim_stats_qcl(self, itr: int, mc_sims, lmax: Optional[int] = None, docov: bool = False):
+    def get_sim_stats_cl(self, itr: int, mc_sims, lmax: Optional[int] = None, docov: bool = False):
         """plancklens.utils.stats (mean, sigmas, ...) of the spectra of the sims mc_sims at iteration itr.
 
         Spectra not cached yet are computed here by every MPI rank: compute them beforehand, split over
-        ranks (e.g. get_sim_qcl for the sims mc_sims[mpi.rank::mpi.size]), when running with MPI.
+        ranks (e.g. get_sim_cl for the sims mc_sims[mpi.rank::mpi.size]), when running with MPI.
         """
         lmax = self.lmax_qlm if lmax is None else min(lmax, self.lmax_qlm)
         stats = pl_utils.stats(lmax + 1, docov=docov)
         for idx in mc_sims:
-            stats.add(self.get_sim_qcl(idx, itr, lmax=lmax))
+            stats.add(self.get_sim_cl(idx, itr, lmax=lmax))
         return stats

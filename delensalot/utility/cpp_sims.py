@@ -32,7 +32,7 @@ class cpp_sims_lib:
             use_grad_cls=True, **kwargs):
         """Helper library to plot results from MAP estimation of simulations.
 
-        For new code, see delensalot.utility.map_qcls (MapPlms, MapQcls), which loads the MAP
+        For new code, see delensalot.utility.map_cls (MapPlms, MapCls), which loads the MAP
         estimates and their spectra without depending on the parameter file layout.
 
         This class loads the results of the runs done with the param_file and the options asked
