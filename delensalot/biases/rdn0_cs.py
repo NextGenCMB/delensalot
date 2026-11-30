@@ -16,7 +16,6 @@ python rdn0_cs.py -par cmbs4wide_idealized -k p_p -datidx 0
 from lenspyx.remapping.utils_geom import Geom, pbdGeometry, pbounds
 
 import numpy as np, os
-import delensalot
 from delensalot.core.iterator import cs_iterator
 from delensalot.core import cachers
 
@@ -35,7 +34,9 @@ import itertools
 from delensalot.utility.utils_hp import almxfl, alm2cl
 from plancklens.nhl import get_nhl
 
-output_dir = opj(os.path.dirname(os.path.dirname(delensalot.__file__)), 'outputs')
+# <repository>/outputs, found from this file: delensalot.__file__ is None when delensalot is imported as a
+# namespace package, e.g. from a directory holding the repository folder
+output_dir = opj(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'outputs')
 output_sim = lambda qe_key, suffix, version, datidx: opj(output_dir, suffix, version, '{}_sim_{:04d}'.format(qe_key, datidx))
 
 fdir_dsss = lambda itr, rdn0tol : f'ds_ss_it{itr}' + f'_tol{rdn0tol}' * (rdn0tol !=5)
