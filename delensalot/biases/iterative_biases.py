@@ -938,18 +938,33 @@ class IterativeBiases:
         """
         Predicted Wiener filter of the lensing estimate after itrmax iterations.
 
-        WF_L = C_L^pp R_L / (1 + C_L^pp R_L), with C_L^pp the fiducial lensing spectrum and R_L the
-        true response. The response is computed with the true CMB spectra (all but 'pp') of
-        cls_unl_true, the fiducial lensing spectrum and the fiducial noise.
+        WF_L = C_L^pp R_L / (1 + C_L^pp R_L), where
+          - C_L^pp is the fiducial lensing spectrum: the prior of the MAP iterator. The iterator never
+            sees the true lensing spectrum, so the filter it applies is built with the fiducial one.
+          - R_L is the true response (R_true of get_n0_n1, gradient-lensed if use_grad_cls) after itrmax
+            iterations, computed with the CMB spectra of cls_unl_true, the fiducial lensing spectrum and
+            the fiducial noise.
+
+        Why the true lensing spectrum is ignored: besides the prior, the lensing spectrum enters R_L
+        through the partial delensing, i.e. through the delensing efficiency
+        rho^2 = C_L^pp / (C_L^pp + N0 + N1) and the residual lensing of the data. This filter is meant to
+        normalise the MAP estimate, and that normalisation must not depend on the lensing spectrum being
+        measured; the CMB spectra, on the other hand, can be measured accurately from the data. R_L is
+        therefore evaluated for the fiducial lensing spectrum, as in cpp_sims.get_wf_fid (with
+        cls_unl_true=None, this is that fiducial filter), where get_wf_eff then corrects the remaining
+        mismatch with simulations.
+        As a consequence, this is not the Wiener filter of a sky whose lensing spectrum differs from the
+        fiducial one (e.g. simulations with A_lens != 1, as measured by cpp_sims.get_wf_sim): there the
+        delensing, hence R_L, differs, and the true C_L^pp would have to enter R_L (but not the prior).
 
         Args:
             qe_key: Estimator key ('ptt', 'p_p', or 'p').
             itrmax: Maximum iteration (0 = QE only).
-            cls_unl_true: True unlensed spectra (default: fiducial). Its 'pp' is ignored.
+            cls_unl_true: True unlensed spectra (default: fiducial). Its 'pp' is ignored, see above.
             version: As in get_delensed_cls.
 
         Returns:
-            Wiener filter array, of length lmax_qlm + 1.
+            Wiener filter array, of length lmax_qlm + 1; zero where the fiducial C_L^pp is zero.
         """
         if cls_unl_true is None:
             cls_unl_true = self.cls_unl_fid
@@ -957,7 +972,7 @@ class IterativeBiases:
             cls_unl_true = {**cls_unl_true, 'pp': self.cls_unl_fid['pp']}
         _, _, _, r_true = self.get_n0_n1(qe_key, itrmax, cls_unl_true=cls_unl_true, version=version)
         cpp = self.cls_unl_fid['pp'][:self.lmax_qlm + 1]
-        return r_true * utils.cli(utils.cli(cpp) + r_true)
+        return cpp * r_true * utils.cli(1. + cpp * r_true)
 
     def _n0_n1_from_delcls(
         self,
