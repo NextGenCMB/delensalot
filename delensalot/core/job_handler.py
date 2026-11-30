@@ -327,22 +327,15 @@ class DataContainer:
         return self.data_source.get_sim_pri(idx=idx, space=space, field=field, spin=spin)
     
     def get_sim_obs(self, idx, space, field, spin, lm_max=None):
-        # config = get_config()
+        """Observed data band-limited to lm_max (default lm_max_sky), as alm or as map on the noise-model grid."""
         lm_max = lm_max or self.lm_max_sky
-        if self.sky_coverage == 'full':
-            assert space == 'alm', "'full' sky_coverage only works for space = alm"
-            return  alm_copy_nd(self.data_source.get_sim_obs(idx=idx, space=space, field=field, spin=spin), None, lm_max)
-        elif self.sky_coverage == 'masked':
-            assert self.mask_fn, "mask must be provided for sky_coverage = 'masked'"
-            # FIXME if data is already masked (e.g. provided from disk), this will doubly mask the data.. not sure we want this
-            assert space == 'map', "'masked' sky_coverage only works for space = map"
-            assert field == 'polarization'
-            mask = 1 # hp.read_map(self.mask_fn)
-            obs = alm_copy_nd(self.data_source.get_sim_obs(idx=idx, space='alm', field=field, spin=0), None, lm_max)
-            obs = hp.alm2map_spin(obs, nside=2048, spin=2, lmax=lm_max[0], mmax=lm_max[1])
-            ret = np.array([dat*mask for dat in obs])
-
-            return ret
+        alm = alm_copy_nd(self.data_source.get_sim_obs(idx=idx, space='alm', field=field, spin=0), None, lm_max)
+        if space == 'alm':
+            return alm
+        nside = self.noise_model.nside
+        if field == 'polarization':
+            return np.array(hp.alm2map_spin(alm, nside=nside, spin=2, lmax=lm_max[0], mmax=lm_max[1]))
+        return hp.alm2map(alm, nside=nside, lmax=lm_max[0], mmax=lm_max[1]) 
 
     def get_sim_noise(self, idx, space, field, spin=2):
         return self.data_source.get_sim_noise(idx, spin=spin, space=space, field=field)
@@ -361,62 +354,45 @@ class DataContainer:
         return {}
 
     def get_sim_tmap(self, idx):
-        obs = self.data_source.get_sim_obs(idx=idx, space='map', field='temperature', spin=0)
+        obs = self.get_sim_obs(idx=idx, space='map', field='temperature', spin=0)
         return obs if self.footprint is None else np.array(obs * self.footprint)
 
     def get_sim_pmap(self, idx):
-        obs = self.data_source.get_sim_obs(idx=idx, space='map', field='polarization', spin=2)
+        obs = self.get_sim_obs(idx=idx, space='map', field='polarization', spin=2)
         return obs if self.footprint is None else np.array([o * self.footprint for o in obs])
 
     def get_data(self, idx, data_key=None):
-        # NOTE wrapper to access data that is both masked or unmasked, as data_source does not support masked data if generated.
-        # If data is already masked (e.g. provided from disk), this will doubly mask it.. not sure we want this
+        """Data vector [T, Q, U] (maps) or [T, E, B] (alm) for MAP, zeros for fields not in data_key.
+        Representation follows the noise model: alm only for isotropic noise (full sky, homogeneous),
+        otherwise maps on the noise grid with the binary footprint applied.
+        Reading and band-limiting to lm_max_sky happen in get_sim_obs."""
         data_key_ = data_key or self.data_key
-        space = 'alm' if self.noise_model.is_isotropic else 'map'   # NOTE representation follows the noise model
-        if space == 'alm':
-            lm_max_ = self.lm_max_sky
-            pobs = self.data_source.get_sim_obs(idx, space=space, spin=0, field='polarization')
-            earr = np.zeros(shape=Alm.getsize(*lm_max_), dtype=complex)
-            pobs = alm_copy_nd(pobs, None, lm_max_)
+        if self.noise_model.is_isotropic:
+            earr = np.zeros(shape=Alm.getsize(*self.lm_max_sky), dtype=complex)
             if data_key_ in ['p', 'eb', 'be']:
-                ret = [earr, *pobs]
+                return np.array([earr, *self.get_sim_obs(idx, 'alm', 'polarization', 0)])
             elif data_key_ in ['ee']:
-                ret = [earr, pobs[0], earr]
+                return np.array([earr, self.get_sim_obs(idx, 'alm', 'polarization', 0)[0], earr])
             elif data_key_ in ['tt']:
-                ret = [alm_copy_nd(self.data_source.get_sim_obs(idx, space='alm', spin=0, field='temperature'), None, lm_max_), earr, earr]
+                return np.array([self.get_sim_obs(idx, 'alm', 'temperature', 0), earr, earr])
             elif data_key_ in ['tp']:
-                Tobs = alm_copy_nd(self.data_source.get_sim_obs(idx, space='alm', spin=0, field='temperature'), None, lm_max_)
-                ret = [Tobs, *pobs]
-            else:
-                assert 0, 'implement if needed'
-            return np.array(ret)
-
-        elif space == 'map':
-            # NOTE map-space data is not truncated on this path, so the synthesis band must
-            # already equal the analysis band. obs_lib.CMB_info is what _postrun_obs updates.
-            CMB_info = getattr(self.data_source, 'CMB_info', None) or self.data_source.obs_lib.CMB_info
-            # assert tuple(CMB_info['lm_max']) == tuple(self.lm_max_sky), \
-                # f"map-space data is synthesised at {CMB_info['lm_max']} but analysis declares {self.lm_max_sky}; no truncation is applied on this path, this needs fixing"
-
-            # NOTE self.get_sim_pmap / self.get_sim_tmap, NOT self.data_source.*, as only the
-            # DataContainer methods apply the mask. Calling data_source directly here silently
-            # fed full-sky maps into the anisotropic filter.
+                return np.array([self.get_sim_obs(idx, 'alm', 'temperature', 0), *self.get_sim_obs(idx, 'alm', 'polarization', 0)])
+            assert 0, f'data_key {data_key_} not implemented'
+        else:
             if data_key_ in ['p', 'eb', 'be']:
-                buff = np.array(self.get_sim_pmap(idx), dtype=float)
-                return np.array([np.zeros_like(buff[0]), *buff])
+                qu = np.array(self.get_sim_pmap(idx), dtype=float)
+                return np.array([np.zeros_like(qu[0]), *qu])
             elif data_key_ in ['ee']:
-                # FIXME running on ee only means I need to get only E, but get_sim_pmap returns
-                # both Q and U, so "truncation" should actually happen somewhere else
+                # FIXME E-only from Q/U maps needs an E/B projection, not just dropping U
                 assert 0, "implement if needed"
             elif data_key_ in ['tt']:
-                buff = np.array(self.get_sim_tmap(idx), dtype=float)
-                return np.array([buff, np.zeros_like(buff), np.zeros_like(buff)])
+                t = np.array(self.get_sim_tmap(idx), dtype=float)
+                return np.array([t, np.zeros_like(t), np.zeros_like(t)])
             elif data_key_ in ['tp']:
-                buff_p = np.array(self.get_sim_pmap(idx), dtype=float)
-                buff_t = np.array(self.get_sim_tmap(idx), dtype=float)
-                return np.array([buff_t, *buff_p])
-            else:
-                assert 0, 'implement if needed'
+                qu = np.array(self.get_sim_pmap(idx), dtype=float)
+                t = np.array(self.get_sim_tmap(idx), dtype=float)
+                return np.array([t, *qu])
+            assert 0, f'data_key {data_key_} not implemented'
 
     @property
     def footprint(self):

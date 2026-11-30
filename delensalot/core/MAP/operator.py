@@ -462,6 +462,7 @@ class InverseNoiseVariance(Operator):
         
 
     def apply_combined(self, obj, adjoint=False):
+        assert 0, "debug if needed, needs the new noise model to be passed in"
         """
         Apply approx N^{-1} using sqrt-weighted harmonic filtering:
         out = W^{1/2} y^{-1} (1/N_ell) y W^{1/2} qumap
