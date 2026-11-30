@@ -848,9 +848,7 @@ class IterativeBiases:
             Array of [N0, N1, R_fid, R_true].
         """
         assert qe_key in ['ptt', 'p_p', 'p'], f"Invalid qe_key: {qe_key}"
-        
-        nlev_t, nlev_p, beam, lmin_ivf, lmax_ivf, lmax_qlm = self.config
-        
+
         # Use fiducials if not specified
         if cls_unl_true is None:
             cls_unl_true = self.cls_unl_fid
@@ -871,26 +869,115 @@ class IterativeBiases:
         delcls_fid, delcls_true = self.get_delensed_cls(
             qe_key, itrmax, cls_unl_true, cls_noise_true, version=version
         )
-        
-        # Gradient spectra entering the responses (None unless use_grad_cls)
         if self.use_grad_cls and cls_unl_true is not self.cls_unl_fid:
             self._check_camb_cosmology(cls_unl_true, 'cls_unl_true')
-        grad_fid, grad_true = self._compute_grad_cls(delcls_fid[-1], delcls_true[-1])
 
-        # Compute N0 and N1
-        N0, N1, r_fid, r_true = compute_n0_n1(
-            qe_key, delcls_fid[-1], delcls_true[-1],
+        # Cache and return
+        result = np.array(self._n0_n1_from_delcls(qe_key, delcls_fid[-1], delcls_true[-1], cls_noise_true))
+        self._cacher.cache(filename, result)
+        return result
+
+    def get_n0_n1_iterations(
+        self,
+        qe_key: str,
+        itrmax: int,
+        cls_unl_true: Optional[ClsDict] = None,
+        cls_noise_true: Optional[ClsDict] = None,
+        filename: Optional[str] = None,
+        version: str = '',
+        recache: bool = False,
+    ) -> np.ndarray:
+        """
+        Compute N0 and N1 biases at every iteration from 0 (QE) to itrmax.
+
+        Entry it is what get_n0_n1(qe_key, it, ...) returns. This computes N1 at every iteration,
+        hence costs about (itrmax + 1) times a single get_n0_n1 call.
+
+        Args:
+            Same as get_n0_n1.
+
+        Returns:
+            Array of shape (4, itrmax + 1, lmax_qlm + 1): [N0, N1, R_fid, R_true], one row per iteration.
+            N0 and N1 are normalized by the fiducial response; multiply them by (R_fid / R_true)**2
+            for the biases of the estimator rescaled to be unbiased.
+        """
+        assert qe_key in ['ptt', 'p_p', 'p'], f"Invalid qe_key: {qe_key}"
+
+        if cls_unl_true is None:
+            cls_unl_true = self.cls_unl_fid
+        if cls_noise_true is None:
+            cls_noise_true = self.cls_noise_fid
+
+        if filename is None:
+            filename = self._generate_cache_filename(
+                qe_key, itrmax, cls_unl_true, cls_noise_true, version
+            ) + '_allits'
+
+        if self._cacher.is_cached(filename) and not recache:
+            return self._cacher.load(filename)
+
+        delcls_fid, delcls_true = self.get_delensed_cls(
+            qe_key, itrmax, cls_unl_true, cls_noise_true, version=version
+        )
+        if self.use_grad_cls and cls_unl_true is not self.cls_unl_fid:
+            self._check_camb_cosmology(cls_unl_true, 'cls_unl_true')
+
+        per_it = [self._n0_n1_from_delcls(qe_key, cls_fid, cls_true, cls_noise_true)
+                  for cls_fid, cls_true in zip(delcls_fid, delcls_true)]
+        result = np.array(per_it).transpose(1, 0, 2)  # (iteration, quantity, L) -> (quantity, iteration, L)
+        self._cacher.cache(filename, result)
+        return result
+
+    def wf_pred(
+        self,
+        qe_key: str,
+        itrmax: int,
+        cls_unl_true: Optional[ClsDict] = None,
+        version: str = '',
+    ) -> np.ndarray:
+        """
+        Predicted Wiener filter of the lensing estimate after itrmax iterations.
+
+        WF_L = C_L^pp R_L / (1 + C_L^pp R_L), with C_L^pp the fiducial lensing spectrum and R_L the
+        true response. The response is computed with the true CMB spectra (all but 'pp') of
+        cls_unl_true, the fiducial lensing spectrum and the fiducial noise.
+
+        Args:
+            qe_key: Estimator key ('ptt', 'p_p', or 'p').
+            itrmax: Maximum iteration (0 = QE only).
+            cls_unl_true: True unlensed spectra (default: fiducial). Its 'pp' is ignored.
+            version: As in get_delensed_cls.
+
+        Returns:
+            Wiener filter array, of length lmax_qlm + 1.
+        """
+        if cls_unl_true is None:
+            cls_unl_true = self.cls_unl_fid
+        else:
+            cls_unl_true = {**cls_unl_true, 'pp': self.cls_unl_fid['pp']}
+        _, _, _, r_true = self.get_n0_n1(qe_key, itrmax, cls_unl_true=cls_unl_true, version=version)
+        cpp = self.cls_unl_fid['pp'][:self.lmax_qlm + 1]
+        return r_true * utils.cli(utils.cli(cpp) + r_true)
+
+    def _n0_n1_from_delcls(
+        self,
+        qe_key: str,
+        cls_del_fid: ClsDict,
+        cls_del_true: ClsDict,
+        cls_noise_true: ClsDict,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """N0, N1, R_fid, R_true of the QE filtered with the given (partially delensed) spectra."""
+        _, _, _, lmin_ivf, lmax_ivf, lmax_qlm = self.config
+        # Gradient spectra entering the responses (None unless use_grad_cls)
+        grad_fid, grad_true = self._compute_grad_cls(cls_del_fid, cls_del_true)
+        return compute_n0_n1(
+            qe_key, cls_del_fid, cls_del_true,
             self.cls_noise_fid, cls_noise_true,
             lmin_ivf, lmax_ivf, lmax_qlm,
             lmin_box=self.lmin_box, lmax_box=self.lmax_box,
             cls_resp_filt=grad_fid, cls_resp_dat=grad_true,
         )
-        
-        # Cache and return
-        result = np.array([N0, N1, r_fid, r_true])
-        self._cacher.cache(filename, result)
-        return result
-    
+
     def get_delensed_cls(
         self,
         qe_key: str,
