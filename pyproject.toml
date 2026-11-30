@@ -45,4 +45,5 @@ where = ["."]
 include = ["delensalot*"]
 
 [tool.setuptools.package-data]
+"delensalot.data" = ["*.txt"]
 "delensalot.data.cls" = ["*.dat", "*.ini"]
