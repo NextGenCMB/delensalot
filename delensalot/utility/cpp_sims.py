@@ -30,7 +30,10 @@ class cpp_sims_lib:
             self, k:str,  param_file:str, tol:int, eps:int,  version:str='', 
             qe_version='', label:str='', n0n1_libdir:str or None=None, cache_in_home=False, verbose=False, **kwargs):
         """Helper library to plot results from MAP estimation of simulations.
-        
+
+        For new code, see delensalot.utility.map_qcls (MapPlms, MapQcls), which loads the MAP
+        estimates and their spectra without depending on the parameter file layout.
+
         This class loads the results of the runs done with the param_file and the options asked
         You should first make sure you have run the iterations on the simulations you want to load.
 
