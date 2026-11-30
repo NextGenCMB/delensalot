@@ -94,8 +94,10 @@ class alm_filter_ninv_wl(opfilt_base.alm_filter_wl):
             if len(self.n_inv) == 1 + 1: # + 1 because of T
                 nlev_febl = 10800. / np.sqrt(np.sum(read_map(self.n_inv[1 + 0])) / (4.0 * np.pi)) / np.pi
             elif len(self.n_inv) == 3 + 1:
+                # nlev_febl = 10800. / np.sqrt(
+                    # (0.5 * np.sum(read_map(self.n_inv[1 + 0])) + np.sum(read_map(self.n_inv[1 + 2]))) / (4.0 * np.pi)) / np.pi
                 nlev_febl = 10800. / np.sqrt(
-                    (0.5 * np.sum(read_map(self.n_inv[1 + 0])) + np.sum(read_map(self.n_inv[1 + 2]))) / (4.0 * np.pi)) / np.pi
+                    np.sum(0.5 * (read_map(self.n_inv[1 + 0]) + read_map(self.n_inv[1 + 2]))) / (4.0 * np.pi)) / np.pi
             else:
                 assert 0
             self._nlevp = nlev_febl
