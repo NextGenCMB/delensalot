@@ -28,7 +28,8 @@ from lensitbiases import n1_fft
 class cpp_sims_lib:
     def __init__(
             self, k:str,  param_file:str, tol:int, eps:int,  version:str='', 
-            qe_version='', label:str='', n0n1_libdir:str or None=None, cache_in_home=False, verbose=False, **kwargs):
+            qe_version='', label:str='', n0n1_libdir:str or None=None, cache_in_home=False, verbose=False,
+            use_grad_cls=True, **kwargs):
         """Helper library to plot results from MAP estimation of simulations.
 
         For new code, see delensalot.utility.map_qcls (MapPlms, MapQcls), which loads the MAP
@@ -40,11 +41,15 @@ class cpp_sims_lib:
         Args:
             n0n1_libdir:N0 and N1, for QE and MAP will be loaded or stored there
             cache_in_home: The default cacher is on the scratch but can cache things in the home if True
+            use_grad_cls: computes the responses of the QE and of the MAP, which normalise the estimates and
+                their N0 and N1, with the gradient-lensed CMB spectra (as plancklens does for the QE) rather
+                than the lensed ones. The resp_gradcls and use_grad_cls arguments of the methods default to it.
         """
         self.k = k
         self.version = version
         self.qe_version = qe_version
         self.verbose = verbose
+        self.use_grad_cls = use_grad_cls
         self.tol = tol 
         self.eps = eps
         self.label = label
@@ -393,8 +398,8 @@ class cpp_sims_lib:
             return fn + '.fits'
         fn = get_fn(mc_sims)
         if not cacher.is_cached(fn) or recache:
-            print(cacher.lib_dir)
-            print(fn)
+            if verbose or self.verbose:
+                print(f'Computing the MAP mean field {fn} in {cacher.lib_dir}')
             MF = np.zeros(hp.Alm.getsize(self.lmax_qlm), dtype=complex)
             if len(this_mcs) == 0: return MF
             for i, idx in utils.enumerate_progress(this_mcs, label='calculating MAP MF'):
@@ -419,10 +424,13 @@ class cpp_sims_lib:
                     MF = cacher.load(fn)
         return MF
     
-    def get_qe_resp(self, recache=False, resp_gradcls=True, lmax_qlm=None):
-        """QE response, with the gradient-lensed (param.cls_grad) or lensed (param.cls_len) CMB spectra"""
+    def get_qe_resp(self, recache=False, resp_gradcls=None, lmax_qlm=None):
+        """QE response, with the gradient-lensed (param.cls_grad) or lensed (param.cls_len) CMB spectra
+        depending on resp_gradcls (default: use_grad_cls of the instance)"""
         #TODO: Implement the version to get the lmin_ivf=0 case
 
+        if resp_gradcls is None:
+            resp_gradcls = self.use_grad_cls
         if lmax_qlm is None:
             lmax_qlm = self.param.lmax_qlm
 
@@ -447,13 +455,13 @@ class cpp_sims_lib:
         N0_biased, N1_biased_spl, r_gg_fid, r_gg_true = self.get_N0_N1_iter(itermax=it, version=version)
         return r_gg_fid
 
-    def get_N0_N1_QE(self, normalize=True, resp_gradcls=True, n1fft=True, recache=False):
+    def get_N0_N1_QE(self, normalize=True, resp_gradcls=None, n1fft=True, recache=False):
         """
         Get the QE N0 and N1 biases
         
         args:
             normalise: normalise by QE response 
-            resp_gradcls: Use the grad lensed Cls in the response
+            resp_gradcls: Use the grad lensed Cls in the response (default: use_grad_cls of the instance)
             n1fft: estimate the N1 bias with the fast FFT algorithm
             recache: recompute the cached terms and overwrite them
             ivfs: provide the filtering of the CMB maps
@@ -522,14 +530,17 @@ class cpp_sims_lib:
         else:
             return NG*utils.cli(resp_qe)**2, _n1*utils.cli(resp_qe)**2
 
-    def get_iterbiases(self, lmin_ivf, lib_dir, use_grad_cls=False):
+    def get_iterbiases(self, lmin_ivf, lib_dir, use_grad_cls=None):
         """IterativeBiases instance for this param file.
 
         The noise is the param file cls_noise_fid (beam-deconvolved noise spectra) if defined,
         otherwise a white noise of level nlev_t, nlev_p with the param file beam.
         Results with cls_noise_fid are cached in a subdirectory of lib_dir labelled by the noise hash.
-        With use_grad_cls, N0 and N1 are normalised with gradient-lensed spectra (see IterativeBiases).
+        With use_grad_cls (default: that of the instance), N0 and N1 are normalised with gradient-lensed
+        spectra (see IterativeBiases).
         """
+        if use_grad_cls is None:
+            use_grad_cls = self.use_grad_cls
         cls_noise_fid = getattr(self.param, 'cls_noise_fid', None)
         if cls_noise_fid is not None:
             lmax = np.max(self.param.lmax_ivf)
@@ -538,12 +549,13 @@ class cpp_sims_lib:
                                self.param.lmax_qlm, self.param.cls_unl, cls_noise_fid, lib_dir,
                                use_grad_cls=use_grad_cls)
 
-    def get_N0_N1_iter(self, itermax=15, version='', recache=False, normalize=True, use_grad_cls=False):
+    def get_N0_N1_iter(self, itermax=15, version='', recache=False, normalize=True, use_grad_cls=None):
         """
         Wrapper for the iterbias class and get_n0n1 function
         Returns the biased N0 N1, computed using the fiducial CMB Cls.
         The noise is the param file cls_noise_fid if defined, otherwise white noise (see get_iterbiases).
-        With use_grad_cls, N0 and N1 are normalised with the gradient-lensed spectra, like the QE in get_qe_resp.
+        With use_grad_cls (default: that of the instance), N0 and N1 are normalised with the gradient-lensed
+        spectra, like the QE in get_qe_resp.
         """
         #!FIXME: Get the N0 and N1 for lmin ivf no cut
         if self.n0n1_libdir is None:
@@ -575,7 +587,7 @@ class cpp_sims_lib:
         else:
             lib_dir = self.n0n1_libdir
 
-        itbias = self.get_iterbiases(self.param.lmin_ivf, lib_dir)
+        itbias = self.get_iterbiases(self.param.lmin_ivf, lib_dir, use_grad_cls=False)  # no effect on delensed spectra; skips CAMB
         cls_del, _ = itbias.get_delensed_cls(self.k, itmax, None, None)
         lmax_sky = self.param.lmax_cmb_unl
         inoise_cls = {}
@@ -645,7 +657,7 @@ class cpp_sims_lib:
         if nsims_max is not None:
             nsims = min(nsims, nsims_max)
         tag = f"{self.k}_itsim{itmax_sims}_itfid{itmax_fid}_nsims{nsims}_mf{mf}" + (f"_{mchash(mc_sims)}" if mf else "")
-        tag += f"_v{version}" + f"_spl{do_spline}_{lmin_interp}_{lmax_interp}_{k}_{s}" * do_spline
+        tag += f"_v{version}" + "_gradcls" * self.use_grad_cls + f"_spl{do_spline}_{lmin_interp}_{lmax_interp}_{k}_{s}" * do_spline
         fn_weff = "wf_eff_" + tag
         fn_wfspline = "wf_spline_" + tag
         if self.split is not False:
@@ -745,8 +757,9 @@ class cpp_sims_lib:
         fn = 'rdn0_mean_qe_{}_Nroll{}_Ndatasims{}_Nmcsims{}'.format(self.k, Nroll, Ndatasims, Nmcsims)
         if not self.cacher_param.is_cached(fn):
             self.cacher_param.cache(fn, self._qe_rdn0(Ndatasims, Nmcsims, Nroll).get_mean_rdn0(np.arange(Ndatasims))[:self.lmax_qlm + 1])
-        r_fid = self.get_qe_resp(resp_gradcls=True) if rfid is None else rfid
-        return effective_response(self.cacher_param.load(fn), r_fid[:self.lmax_qlm + 1], self.fsky4,
+        r_fid = self.get_qe_resp() if rfid is None else rfid
+        # no fsky division: rdn0_cs computes the QE RDN0 with plancklens qecl libraries, already divided by fsky
+        return effective_response(self.cacher_param.load(fn), r_fid[:self.lmax_qlm + 1], 1.,
                                   lmin_interp, lmax_interp, k, s, dospline)
 
     def load_rdn0_map(self, idx, itr, mcs, Nroll, tol=5., rdn0tol=5., recache=False):
@@ -835,9 +848,8 @@ class cpp_sims_lib:
         if N0_qe is None or N1_qe is None:
             if QE_iter0:
                 # Takes the QE as the iteration 0 of iterative N0 and N1 (faster as N1 is from fft calc)
-                # vs get_N0_N1_QE (SO wide p_p, lmax_ivf 3000): N1 agrees to ~1% for L < 4000. N0 agrees to 0.1% only
-                # with use_grad_cls=True (get_qe_resp uses cls_grad); with the lensed-Cls response used here it is
-                # 0.5-2% lower for L < 4000, more for TT at high lmax_ivf
+                # vs get_N0_N1_QE (SO wide p_p, lmax_ivf 3000, gradient-lensed responses): N1 agrees to ~1% and
+                # N0 to 0.1% for L < 4000. Both follow use_grad_cls.
                 _N0_qe, _N1_qe, _, _= self.get_N0_N1_iter(0, version=version)
             else:
                 _N0_qe, _N1_qe = self.get_N0_N1_QE(normalize=True)
@@ -969,7 +981,7 @@ class cpp_sims_lib:
             delta_cpp: a planclens.utils.stats objects containing mean and variance of the bias  
         """ 
         if Resp is None:
-            Resp = self.get_qe_resp(resp_gradcls=True) if itr == 0 else self.get_map_resp(itmax_fid)
+            Resp = self.get_qe_resp() if itr == 0 else self.get_map_resp(itmax_fid)
         if itr == 0:
             if n1 is None:
                 n1 = self.get_N0_N1_QE(normalize=False)[1]
