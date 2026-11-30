@@ -36,6 +36,14 @@ from delensalot.config.config_manager import get_config
 # from delensalot.core.helper import memorytracker
 # memorytracker.MemoryTracker()
 
+
+def build_noise_model(cf):
+    nm = cf.noisemodel
+    _given = lambda x: x is not None and not (isinstance(x, int) and x == DEFAULT_NotAValue)
+    niv_maps = {'T': nm.nivt_map, 'P': nm.nivp_map} if (_given(nm.nivt_map) and _given(nm.nivp_map)) else None
+    rhits_fn = nm.rhits_normalised if isinstance(nm.rhits_normalised, str) else None
+    return NoiseModel(nm.geominfo, nm.nlev, footprint_fn=cf.analysis.mask_fn, rhits_fn=rhits_fn, niv_maps=niv_maps)
+
 def _op_builder_lensing(dl, libdir, extras):
     """
     Lensing operator D: acts on *primary* (pri) alms and outputs *sky* alms.
@@ -347,7 +355,7 @@ class l2base_Transformer:
         dl.mask_fn = cf.analysis.mask_fn
         _given = lambda x: x is not None and not (isinstance(x, int) and x == DEFAULT_NotAValue)
         niv_maps = {'T': nm.nivt_map, 'P': nm.nivp_map} if (_given(nm.nivt_map) and _given(nm.nivp_map)) else None
-        dl.noise_model = NoiseModel(nm.geominfo, nm.nlev, footprint_fn=dl.mask_fn, rhits_fn=dl.rhits_normalised_fn, niv_maps=niv_maps)
+        dl.noise_model = build_noise_model(cf)
         # NOTE transition: consumers still read niv_desc; one entry each (QQ = UU)
         buff_t = dl.noise_model.niv_desc('T')[0]
         buff_eb = dl.noise_model.niv_desc('P')[0]
@@ -402,6 +410,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 'mask_fn': cf.analysis.mask_fn,
                 'sky_coverage': "masked" if os.path.isfile(mask_) else "full",
                 'lm_max_sky': cf.analysis.lm_max_sky,
+                'noise_model': build_noise_model(cf),
             }
             return ret
         return DataContainer(**extract())

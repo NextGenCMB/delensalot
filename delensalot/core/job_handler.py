@@ -68,7 +68,7 @@ class DataContainer:
     """Simulation generation Job. Generates simulations for the requested configuration.
         * If any libdir exists, then a flavour of data is provided. Therefore, can only check by making sure flavour == obs, and fns exist.
     """
-    def __init__(self, data_source, estimator_key, idxs, idxs_mf, mask_fn, sky_coverage, data_key, lm_max_sky):
+    def __init__(self, data_source, estimator_key, idxs, idxs_mf, mask_fn, sky_coverage, data_key, lm_max_sky, noise_model=None):
         """ In this init we make the following checks:
          * (1) Does user provide obs data? Then DataContainer can be fully skipped
          * (2) Otherwise, check if files already generated (delensalot model may not know this, so need to search),
@@ -82,6 +82,7 @@ class DataContainer:
         self.idxs = idxs
         self.idxs_mf = idxs_mf
         self.mask_fn = mask_fn
+        self.noise_model = noise_model
         self.sky_coverage = sky_coverage
         if sky_coverage == 'masked':
             assert os.path.isfile(mask_fn), "mask must be provided for sky_coverage = 'masked'"
@@ -360,137 +361,18 @@ class DataContainer:
         return {}
 
     def get_sim_tmap(self, idx):
-        if self.sky_coverage == 'full':
-            return self.data_source.get_sim_obs(idx=idx, space='map', field='temperature', spin=0)
-        elif self.sky_coverage == 'masked':
-            obs = self.data_source.get_sim_obs(idx=idx, space='map', field='temperature', spin=0)
-            return np.array(obs * self.mask)
+        obs = self.data_source.get_sim_obs(idx=idx, space='map', field='temperature', spin=0)
+        return obs if self.footprint is None else np.array(obs * self.footprint)
 
     def get_sim_pmap(self, idx):
-        if self.sky_coverage == 'full':
-            return self.data_source.get_sim_obs(idx=idx, space='map', field='polarization', spin=2)
-        elif self.sky_coverage == 'masked':
-            ret = self.data_source.get_sim_obs(idx=idx, space='map', field='polarization', spin=2)
-            return np.array([re * self.mask for re in ret])
-
-
-    def get_data_(self, idx):
-            # NOTE wrapper to access data that is both masked or unmasked, as data_source does not support masked data if generated.
-            # If data is already masked, this will doubly mask the data.. not sure we want this 
-            # FIXME remove hp and get nside from data_source
-            import healpy as hp
-            nside = 2048
-            space = 'alm' if self.sky_coverage == 'full' else 'map'
-            # lm_max_ = self.data_source.obs_lib.CMB_info['lm_max'] # NOTE using this gives an error in an operator action
-            lm_max_ = self.lm_max_sky
-            if space == 'alm':
-                earr = np.zeros(shape=Alm.getsize(*lm_max_),dtype=complex)
-            else:
-                earr = np.zeros(hp.nside2npix(nside))
-            if True: # NOTE trimmed data currently not supported
-                pobs = self.data_source.get_sim_obs(idx, space='alm', spin=0, field='polarization')
-                # pobs = alm_copy_nd(pobs, None, lm_max_)
-                if self.data_key in ['p', 'eb', 'be']:
-                    # ret = [earr, *alm_copy_nd(pobs, None, lm_max_)]
-                    ret = [earr, pobs]
-                    if space == 'map':
-                        ret = [earr, *hp.alm2map_spin(ret[1:], nside=nside, spin=2, lmax=lm_max_[0], mmax=lm_max_[1])]
-                elif self.data_key in ['ee']:
-                    ret = [earr, alm_copy_nd(pobs, None, lm_max_)[0], earr]
-                    if space == 'map':
-                        assert 0, 'implement if needed'
-                elif self.data_key in ['tt']:
-                    ret = [alm_copy_nd(self.data_source.get_sim_obs(idx, space='alm', spin=0, field='temperature'), None, lm_max_), earr, earr]
-                    if space == 'map':
-                        ret = [*hp.alm2map(ret[0], nside=nside, spin=0), earr, earr]
-                elif self.data_key in ['tp']:
-                    Tobs = alm_copy_nd(self.data_source.get_sim_obs(idx, space='alm', spin=0, field='temperature'), None, lm_max_)   
-                    QUobs = alm_copy_nd(pobs, None, lm_max_)
-                    if space == 'map':
-                        Tobs = hp.alm2map(Tobs, nside=nside)
-                        QUobs = hp.alm2map_spin(QUobs, nside=nside, spin=2, lmax=lm_max_[0], mmax=lm_max_[1])
-                    ret = [Tobs, *QUobs]
-                else:
-                    assert 0, 'implement if needed'
-                return np.array(ret)
-            else:
-                if self.estimator_key in ['p_p', 'p_eb', 'peb', 'p_be', 'pee']:
-                    return np.array(self.sims_MAP.get_sim_pmap(self.idx), dtype=float)
-                else:
-                    assert 0, 'implement if needed'
-
-
-    def get_data_(self, idx, data_key=None):
-        # NOTE wrapper to access data that is both masked or unmasked, as data_source does not support masked data if generated.
-        # If data is already masked, this will doubly mask the data.. not sure we want this 
-        data_key_ = data_key or self.data_key
-        space = 'alm' if self.sky_coverage == 'full' else 'map'
-        if space == 'alm':
-            lm_max_ = self.lm_max_sky
-            pobs = self.data_source.get_sim_obs(idx, space=space, spin=0, field='polarization')
-            # earr = np.zeros(shape=pobs.shape[-1],dtype=complex)
-            earr = np.zeros(shape=Alm.getsize(*lm_max_),dtype=complex)
-            pobs = alm_copy_nd(pobs, None, lm_max_)
-            if data_key_ in ['p', 'eb', 'be']:
-                ret = [earr, *pobs]
-            elif data_key_ in ['ee']:
-                ret = [earr, alm_copy_nd(pobs, None, lm_max_)[0], earr]
-                if space == 'map':
-                    assert 0, 'implement if needed'
-            elif data_key_ in ['tt']:
-                ret = [alm_copy_nd(self.data_source.get_sim_obs(idx, space='alm', spin=0, field='temperature'), None, lm_max_), earr, earr]
-            elif data_key_ in ['tp']:
-                Tobs = alm_copy_nd(self.data_source.get_sim_obs(idx, space='alm', spin=0, field='temperature'), None, lm_max_)   
-                pobs = alm_copy_nd(pobs, None, lm_max_)
-                ret = [Tobs, *pobs]
-            else:
-                assert 0, 'implement if needed'
-            return np.array(ret)
-        
-        elif space == 'map':
-            assert tuple(self.data_source.CMB_info['lm_max']) == tuple(self.lm_max_sky), \
-                f"map-space data is synthesised at {self.data_source.CMB_info['lm_max']} but analysis declares {self.lm_max_sky}; no truncation is applied on this path, this needs fixing"
-            # ret = [*hp.alm2map(ret[0], nside=nside, spin=0), earr, earr]
-            # Tobs = hp.alm2map(Tobs, nside=nside)
-            # QUobs = hp.alm2map_spin(QUobs, nside=nside, spin=2, lmax=lm_max_[0], mmax=lm_max_[1])
-            # if self.estimator_key in ['p_p', 'p_eb', 'peb', 'p_be', 'pee']:
-            if data_key_ in ['p', 'eb', 'be']:
-                buff = np.array(self.data_source.get_sim_pmap(idx), dtype=float)
-                ret = np.array([np.zeros_like(buff[0]), *buff])
-                return ret
-            elif data_key_ in ['ee']:
-                # FIXME running on ee only means I need to get only E, but get_sim_pmap returns both Q and U, so "truncation" should actually happen somewhere else
-                assert 0, "implement if needed"
-                buff = np.array(self.data_source.get_sim_pmap(idx), dtype=float)
-                ret = np.array([np.zeros_like(buff[0]), buff[0], np.zeros_like(buff[0])])
-                return ret
-            elif data_key_ in ['tt']:
-                buff = np.array(self.data_source.get_sim_tmap(idx), dtype=float)
-                ret = np.array([buff, np.zeros_like(buff), np.zeros_like(buff)])
-                return ret 
-            elif data_key_ in ['tp']:
-                buff_p = np.array(self.data_source.get_sim_pmap(idx), dtype=float)
-                buff_t = np.array(self.data_source.get_sim_tmap(idx), dtype=float)
-                ret = np.array([buff_t, *buff_p])
-                return ret
-
-    @property
-    def mask(self):
-        """Cached mask. get_data is called twice per iteration (WF and IVF legs),
-        and np.load of an nside-2048 map each time is pure overhead."""
-        if getattr(self, '_mask', None) is None:
-            if self.sky_coverage != 'masked':
-                self._mask = None
-            else:
-                self._mask = np.load(self.mask_fn)
-        return self._mask
-
+        obs = self.data_source.get_sim_obs(idx=idx, space='map', field='polarization', spin=2)
+        return obs if self.footprint is None else np.array([o * self.footprint for o in obs])
 
     def get_data(self, idx, data_key=None):
         # NOTE wrapper to access data that is both masked or unmasked, as data_source does not support masked data if generated.
         # If data is already masked (e.g. provided from disk), this will doubly mask it.. not sure we want this
         data_key_ = data_key or self.data_key
-        space = 'alm' if self.sky_coverage == 'full' else 'map'
+        space = 'alm' if self.noise_model.is_isotropic else 'map'   # NOTE representation follows the noise model
         if space == 'alm':
             lm_max_ = self.lm_max_sky
             pobs = self.data_source.get_sim_obs(idx, space=space, spin=0, field='polarization')
@@ -536,7 +418,12 @@ class DataContainer:
             else:
                 assert 0, 'implement if needed'
 
-
+    @property
+    def footprint(self):
+        """Cached binary footprint from the NoiseModel (None = full sky). Applied to map data; idempotent."""
+        if not hasattr(self, '_footprint'):
+            self._footprint = self.noise_model.footprint
+        return self._footprint
 class QEScheduler:
     """Quadratic estimate lensing reconstruction Job. Performs tasks such as lensing reconstruction, mean-field calculation, and B-lensing template calculation.
     """
