@@ -27,8 +27,7 @@ class PlancklensInterface:
 
         # nivjob_geominfo, niv_desc, nlev, ttebl, filtering_type, 
         self.nivjob_geominfo = inv_operator_desc['geominfo']
-        self.niv_desc = inv_operator_desc['niv_desc']
-        self.nlev = inv_operator_desc['nlev']
+        self.noise_model = inv_operator_desc['noise_model']
         self.filtering_type = inv_operator_desc['filtering_type']
         self.transferfunction = inv_operator_desc['transferfunction']
         
@@ -89,7 +88,7 @@ class PlancklensInterface:
                 nside = self.nivjob_geominfo[1]['nside'],
                 cl = self.cls_len,
                 transf = self.transferfunction['t'],
-                ninv = [self.niv_desc['t']],
+                ninv = self.noise_model.niv_desc('T', full_map=True),
                 marge_monopole=True,
                 marge_dipole=True,
                 marge_maps=[],
@@ -105,7 +104,7 @@ class PlancklensInterface:
                     nside = self.nivjob_geominfo[1]['nside'],
                     cl = self.cls_len,
                     transf = transf_elm_loc[:self.lm_max_ivf[0]+1],
-                    ninv = [self.niv_desc['e']],
+                    ninv = self.noise_model.niv_desc('P', full_map=True),
                     geom = self.nivjob_geomlib,
                     chain_descr = self.chain_descr(self.lm_max_ivf[0], self.cg_tol),
                     bmarg_lmax = self.lmin_teb[2],
@@ -121,7 +120,7 @@ class PlancklensInterface:
                     nside = self.nivjob_geominfo[1]['nside'],
                     cl = self.cls_len,
                     transf = self.transferfunction['e'],
-                    ninv = [self.niv_desc['e']],
+                    ninv = self.noise_model.niv_desc('P', full_map=True),
                     chain_descr = self.chain_descr(self.lm_max_ivf[0], self.cg_tol),
                     transf_blm = self.transferfunction['b'],
                     marge_qmaps = (),
@@ -202,4 +201,4 @@ class PlancklensInterface:
         transf = np.zeros(lmax + 1, dtype=float)
         transf[:min(len(self.transferfunction[component]), lmax + 1)] = self.transferfunction[component][:lmax + 1]
         lmin = self.lmin_teb['teb'.index(component)]
-        return cli(cl + df.a2r(self.nlev[nlev_key])**2 * cli(transf**2)) * (transf > 0) * (np.arange(lmax + 1) >= lmin)
+        return cli(cl + df.a2r(self.noise_model.nlev_patch(nlev_key))**2 * cli(transf**2)) * (transf > 0) * (np.arange(lmax + 1) >= lmin)

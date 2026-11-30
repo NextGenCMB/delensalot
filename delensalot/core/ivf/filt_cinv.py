@@ -138,14 +138,12 @@ class cinv_t(cinv):
 
     def _ninv_hash(self):
         ret = []
-        for ninv_comp in self.ninv:
+        for ninv_comp in self.ninv[0]:
             if isinstance(ninv_comp, np.ndarray) and ninv_comp.size > 1:
                 ret.append(utils.clhash(ninv_comp))
             else:
                 ret.append(ninv_comp)
-                # Get only filename (useful for runs on different scratch systems of NERSC)
-                # ret.append(os.path.basename(ninv_comp))
-        return ret
+        return [ret]
 
     def _calc_ftl(self):
         ninv = self.chain.n_inv_filt.n_inv

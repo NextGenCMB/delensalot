@@ -358,6 +358,7 @@ class l2base_Transformer:
 
         dl.inv_operator_desc = {
             'niv_desc': {'t': buff_t, 'e': buff_eb, 'b': buff_eb},
+            'noise_model': dl.noise_model,
             'lm_max': dl.lm_max_sky,
             'nlev': cf.noisemodel.nlev,
             'geom_lib': get_geom(nm.geominfo), #.restrict(*np.arccos(dl.zbounds[::-1]), northsouth_sym=False),

@@ -55,11 +55,16 @@ class NoiseModel:
             facs.append(self.footprint_fn)
         return facs
 
-    def niv_desc(self, field):
-        """plancklens ninv: 'T' -> [entry]; 'P' -> [entry] (QQ = UU) or [QQ, QU, UU]."""
+    def niv_desc(self, field, full_map=False):
+        """plancklens ninv: 'T' -> [entry]; 'P' -> [entry] (QQ = UU) or [QQ, QU, UU].
+        full_map: append a ones-map if no factor is a pixel map (plancklens infers nside from the map length)."""
         if field == 'T' or self.niv_maps is None or 'P' in self.niv_maps:
-            return [self._factors(field)]
-        return [self._factors('QQ'), self._factors('QU'), self._factors('UU')]
+            entries = [self._factors(field)]
+        else:
+            entries = [self._factors('QQ'), self._factors('QU'), self._factors('UU')]
+        if full_map and self.is_isotropic:
+            entries = [e + [np.ones(self.npix)] for e in entries]
+        return entries
 
     def _sum_and_nobs(self, field):
         """Sum of the (Q/U-averaged) inverse variance and number of observed pixels."""
