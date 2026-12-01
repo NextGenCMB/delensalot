@@ -44,12 +44,15 @@ jobs:
 
       - run: python -m pip install --upgrade pip
 
-      - name: Install ducc0, plancklens, lenspyx
+      - name: Install plancklens (patched packaging)
         run: |
-          python -m pip install ducc0 \
-            git+https://github.com/carronj/plancklens \
-            git+https://github.com/carronj/lenspyx
+          git clone --depth 1 https://github.com/carronj/plancklens /tmp/plancklens
+          sed -i.bak 's|^wheel.packages = .*|wheel.packages = ["plancklens"]|' /tmp/plancklens/pyproject.toml
+          python -m pip install /tmp/plancklens
 
+      - name: Install ducc0, lenspyx
+        run: python -m pip install ducc0 git+https://github.com/carronj/lenspyx
+        
       - name: Install delensalot
         run: python -m pip install -e ".[dev]"
 
