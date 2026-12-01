@@ -149,18 +149,19 @@ class DataContainer:
 
             required_files = required_files_map.get(self.estimator_key, [])
             idxs_ = np.unique(np.concatenate([self.idxs, self.idxs_mf])).astype(int)
-            def check_and_log(libdir, fns, _postrun_method, data_type):
-                """function to check file existence """
+            def check_and_log(libdir, fns, data_type, _postrun_method=None):
+                """function to check file existence; reads always go to disk (B5b), only the sky switch remains (generation-internal)"""
                 if all(os.path.exists(opj(libdir, fns[f].format(idx))) for f in required_files for idx in idxs_):
-                    _postrun_method()
+                    if _postrun_method is not None:
+                        _postrun_method()
                     if mpi.rank==0: log.info(f'will use {data_type} data at {libdir} with filenames {fns}')
                 else:
                     if mpi.rank==0: log.info(f'{data_type} data will be stored at {libdir} with filenames {fns}')
 
-            check_and_log(self.libdir, self.fns, self._postrun_obs, "obs")
+            check_and_log(self.libdir, self.fns, "obs")
             if ds.flavour != 'sky':
                 if all(os.path.exists(opj(self.libdir_sky, self.fns_sec[sec][component].format(idx))) for sec in self.fns_sec.keys() for component in self.fns_sec[sec] for idx in idxs_):
-                    check_and_log(self.libdir_sky, self.fns_sky, self._postrun_sky, "sky")
+                    check_and_log(self.libdir_sky, self.fns_sky, "sky", self._postrun_sky)
                 else:
                     if mpi.rank==0: log.info(f'sky data will be stored at {self.libdir_sky} with filenames {self.fns_sky}. All secondaries will be generated along the way')
 
@@ -175,6 +176,16 @@ class DataContainer:
     def set_basename_obs(self):
         return {'T': 'Talmobs_{}.npy', 'E': 'Ealmobs_{}.npy', 'B': 'Balmobs_{}.npy'}
 
+    def _load(self, libdir, fns, idx, field):
+        """generated data have one source of truth: the files on disk (B5b). field: 'temperature' -> T, 'polarization' -> [E, B]"""
+        keys = ['E', 'B'] if field == 'polarization' else ['T']
+        paths = [opj(libdir, fns[k].format(idx)) for k in keys]
+        for p in paths:
+            if not os.path.isfile(p):
+                raise FileNotFoundError(f"{p} is missing. Something went wrong before this point (generation?): fix that first.")
+        alms = [np.load(p) for p in paths]
+        return np.array(alms) if field == 'polarization' else alms[0]
+    
     # @base_exception_handler
     @log_on_start(logging.DEBUG, "DataContainer.collect_jobs() started")
     @log_on_end(logging.DEBUG, "DataContainer.collect_jobs() finished: jobs={self.jobs}")
@@ -216,12 +227,9 @@ class DataContainer:
                     self.generate_obs(idx)
                 if np.all(self.data_source.obs_lib.maps == DEFAULT_NotAValue):
                     self.data_source.purgecache()
-            mpi.barrier()   # NOTE shared DataContainer: all ranks must have written before anyone switches to disk reads
-            if np.all(self.data_source.maps == DEFAULT_NotAValue):
-                if task == 'generate_sky':
-                    if self.data_source.flavour != 'obs': self._postrun_sky()
-                if task == 'generate_obs':
-                    self._postrun_obs()
+            mpi.barrier()   # NOTE all ranks must have written before anyone reads from disk
+            if task == 'generate_sky' and self.data_source.flavour != 'obs' and np.all(self.data_source.maps == DEFAULT_NotAValue):
+                self._postrun_sky()   # NOTE internal: obs are generated from the sky on disk, this is a switch to tell data source to read from disk now.
 
 
     def purgecache(self):
@@ -268,25 +276,6 @@ class DataContainer:
                     Tobs = self.data_source.get_sim_obs(idx, spin=0, space='alm', field='temperature')
                     np.save(filepath, Tobs)
 
-
-    def _postrun_obs(self):
-        # NOTE if this class here decides to generate data, we need to update some parameters in the data_source object
-        # NOTE if later reconstruction is run with the same config file, these updates also make sure they find the data without having to update the config file
-        if self.data_source.flavour != 'sky' and self.data_source.flavour != 'obs' and np.all(self.data_source.obs_lib.maps == DEFAULT_NotAValue):
-            self.data_source.libdir = self.libdir
-            self.data_source.fns = self.fns
-            if self.data_source.flavour != 'obs':
-                self.data_source.obs_lib.CMB_info['fns'] = self.fns
-                self.data_source.obs_lib.CMB_info['libdir'] = self.libdir
-                self.data_source.obs_lib.CMB_info['space'] = 'alm'
-                self.data_source.obs_lib.CMB_info['spin'] = 0
-                # NOTE the files just written are at the sky band, not the draw band. Xobs now
-                # reads them via the on-disk branch, which uses CMB_info['lm_max'], so that
-                # entry must be updated or map-space requests would synthesise at the wrong band.
-                self.data_source.obs_lib.CMB_info['lm_max'] = list(self.data_source.obs_lib.lm_max_sky)
-
-                self.obs_lib = self.data_source.obs_lib
-
     def _postrun_sky(self):
         # NOTE if this class here decides to generate data, we need to update some parameters in the data_source object
         # NOTE if later reconstruction is run with the same config file, these updates also make sure they find the data without having to update the config file
@@ -309,7 +298,10 @@ class DataContainer:
 
 
     def get_sim_sky(self, idx, space, field, spin):
-        return self.data_source.get_sim_sky(idx=idx, space=space, field=field, spin=spin)
+        if self.data_source.flavour != 'pri':   # NOTE external sky data: as provided
+            return self.data_source.get_sim_sky(idx=idx, space=space, field=field, spin=spin)
+        assert space == 'alm', "sky data are stored as alms"
+        return self._load(self.libdir_sky, self.fns_sky, idx, field)
 
     def get_sim_pri(self, idx, space, field, spin):
         return self.data_source.get_sim_pri(idx=idx, space=space, field=field, spin=spin)
@@ -317,7 +309,11 @@ class DataContainer:
     def get_sim_obs(self, idx, space, field, spin, lm_max=None):
         """Observed data band-limited to lm_max (default lm_max_sky), as alm or as map on the noise-model grid."""
         lm_max = lm_max or self.lm_max_sky
-        alm = alm_copy_nd(self.data_source.get_sim_obs(idx=idx, space='alm', field=field, spin=0), None, lm_max)
+        if self.data_source.flavour != 'obs':   # NOTE generated: the files on disk
+            alm = self._load(self.libdir, self.fns, idx, field)
+        else:                                   # NOTE external data
+            alm = self.data_source.get_sim_obs(idx=idx, space='alm', field=field, spin=0)
+        alm = alm_copy_nd(alm, None, lm_max)
         if space == 'alm':
             return alm
         nside = self.noise_model.nside
@@ -329,7 +325,12 @@ class DataContainer:
         return self.data_source.get_sim_noise(idx, spin=spin, space=space, field=field)
     
     def get_sim_sec(self, idx, space, secondary=None, component=None, return_nonrec=False):
-        return self.data_source.get_sim_sec(idx=idx, space=space, secondary=secondary, component=component, return_nonrec=return_nonrec)
+        """true secondary input(s) from disk: one component, or all components of the secondary if None"""
+        assert space == 'alm' and secondary is not None and not return_nonrec, "secondaries are stored as alms, per secondary"
+        idx_sec = self.data_source.fixed_secondary_seed if self.data_source.fixed_secondary_seed is not None else idx
+        comps = [component] if isinstance(component, str) else list(self.fns_sec[secondary])
+        alms = [np.load(opj(self.libdir_sky, self.fns_sec[secondary][c].format(idx_sec))) for c in comps]
+        return alms[0] if isinstance(component, str) else np.array(alms)
     
     def get_fidCMB(self, idx, component):
         return self.data_source.get_fidCMB(idx=idx, component=component)
