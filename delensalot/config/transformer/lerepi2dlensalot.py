@@ -31,7 +31,7 @@ from delensalot.config.metamodel import DEFAULT_NotAValue as DNaV
 from delensalot.config.metamodel.delensalot_mm import DELENSALOT_Concept
 from delensalot.config.etc.errorhandler import DelensalotError
 from delensalot.utils import cli, camb_clfile
-from delensalot.config.config_manager import get_config
+from delensalot.utility import naming
 
 # from delensalot.core.helper import memorytracker
 # memorytracker.MemoryTracker()
@@ -39,7 +39,7 @@ from delensalot.config.config_manager import get_config
 
 def build_noise_model(cf):
     nm = cf.noisemodel
-    _given = lambda x: x is not None and not (isinstance(x, int) and x == DEFAULT_NotAValue)
+    _given = lambda x: x is not None and not (isinstance(x, int) and x == DNaV)
     niv_maps = {'T': nm.nivt_map, 'P': nm.nivp_map} if (_given(nm.nivt_map) and _given(nm.nivp_map)) else None
     rhits_fn = nm.rhits_normalised if isinstance(nm.rhits_normalised, str) else None
     return NoiseModel(nm.geominfo, nm.nlev, footprint_fn=cf.analysis.mask_fn, rhits_fn=rhits_fn, niv_maps=niv_maps)
@@ -209,16 +209,9 @@ def build_iprior_matrix_from_chhs(chh_list, ncomps, LMmax0):
 def get_TEMP_dir(cf):
     if cf.job.jobs == ['build_OBD']:
         return cf.obd.libdir
-    else:       
-        if cf.analysis.TEMP_suffix != '':
-            _suffix = cf.analysis.TEMP_suffix
-            if cf.data_source.flavour == 'obs' or cf.data_source.flavour == 'sky':
-                _secsuffix = '_unspecified_data'
-            else:
-                _secsuffix = "_datawith_" + ''.join(''.join(map(str, v['component'])) for v in cf.data_source.sec_info.values() if isinstance(v, dict) and 'component' in v)
-        _suffix += '_OBD' if cf.noisemodel.OBD == 'OBD' else _secsuffix
-        TEMP =  opj(os.environ['SCRATCH'], 'delensalot_analysis', _suffix)
-        return TEMP
+    datawith = None if cf.data_source.flavour in ('obs', 'sky') else \
+        ''.join(''.join(map(str, v['component'])) for v in cf.data_source.sec_info.values() if isinstance(v, dict) and 'component' in v)
+    return naming.analysis_dir(cf.analysis.TEMP_suffix, datawith, OBD=(cf.noisemodel.OBD == 'OBD'))
 
 
 def check_estimator_key(key):
@@ -353,7 +346,7 @@ class l2base_Transformer:
         dl.rhits_normalised_fn = nm.rhits_normalised if isinstance(nm.rhits_normalised, str) else None
         dl.nlev = nm.nlev
         dl.mask_fn = cf.analysis.mask_fn
-        _given = lambda x: x is not None and not (isinstance(x, int) and x == DEFAULT_NotAValue)
+        _given = lambda x: x is not None and not (isinstance(x, int) and x == DNaV)
         niv_maps = {'T': nm.nivt_map, 'P': nm.nivp_map} if (_given(nm.nivt_map) and _given(nm.nivp_map)) else None
         dl.noise_model = build_noise_model(cf)
         # NOTE transition: consumers still read niv_desc; one entry each (QQ = UU)

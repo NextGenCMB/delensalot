@@ -10,7 +10,6 @@ from logdecorator import log_on_start, log_on_end
 from typing import List, Type, Union
 import os
 from os.path import join as opj
-import hashlib
 import datetime, getpass, copy
 
 import numpy as np
@@ -26,15 +25,12 @@ from delensalot.core.QE import handler as QE_handler
 from delensalot.core.MAP import handler as MAP_handler, functionforwardlist
 from delensalot.core.MAP.context import get_computation_context, preserve_context
 
-from delensalot.sims.data_source import dirname_generator, dict2roundeddict
-
 from delensalot.config.metamodel import DEFAULT_NotAValue
 from delensalot.config.config_manager import get_config
 
 from delensalot.utils import read_map, ztruncify, cli
 from delensalot.utility.utils_hp import Alm, almxfl, alm_copy, gauss_beam, alm2cl, alm_copy_nd
-
-import matplotlib.pyplot as plt
+from delensalot.utility import naming
 
 
 class ConstantDict(UserDict):
@@ -56,14 +52,6 @@ required_files_map = {
     'p': ['T', 'E', 'B']}
 required_files_map = ConstantDict(['T', 'E', 'B'])
 
-def get_hashcode(s):
-    return hashlib.sha256(str(s).encode()).hexdigest()[:4]
-
-def get_dirname(s):
-    return str(s).translate(str.maketrans({"(": "", ")": "", "{": "", "}": "", "[": "", "]": "", 
-                                            " ": "", "'": "", '"': "", ":": "_", ",": "_"}))
-
-
 class DataContainer:
     """Simulation generation Job. Generates simulations for the requested configuration.
         * If any libdir exists, then a flavour of data is provided. Therefore, can only check by making sure flavour == obs, and fns exist.
@@ -76,13 +64,14 @@ class DataContainer:
            * If not,
              * generate the simulations
              * update the simhandler
+        Directory names come from utility/naming.py; each sim directory carries a data.info with the exact
+        parameters of its data, checked on reuse (B5a).
         """
         self.data_source = data_source
         self.estimator_key = estimator_key
         self.idxs = idxs
         self.idxs_mf = idxs_mf
         self.mask_fn = mask_fn
-        self.noise_model = noise_model
         self.sky_coverage = sky_coverage
         if sky_coverage == 'masked':
             assert os.path.isfile(mask_fn), "mask must be provided for sky_coverage = 'masked'"
@@ -91,47 +80,66 @@ class DataContainer:
             self.data_key = 'tp'
             # FIXME 
         self.lm_max_sky = lm_max_sky
+        self.noise_model = noise_model
 
-        if self.data_source.flavour == 'obs' or np.all(self.data_source.obs_lib.maps != DEFAULT_NotAValue): # (1)
+        ds = self.data_source
+        if ds.flavour == 'obs' or np.all(ds.obs_lib.maps != DEFAULT_NotAValue): # (1)
             # Here, obs data is provided and nothing needs to be generated
-            if np.all(self.data_source.obs_lib.maps != DEFAULT_NotAValue):
+            if np.all(ds.obs_lib.maps != DEFAULT_NotAValue):
                 if mpi.rank==0: log.info('Will use data provided in memory')
-                pass
             else:
-                if mpi.rank==0: log.info('Will use obs data stored at {} with filenames {}'.format(self.data_source.libdir, str(self.data_source.fns)))
-                pass
+                if mpi.rank==0: log.info('Will use obs data stored at {} with filenames {}'.format(ds.libdir, str(ds.fns)))
         else:
-            if self.data_source.flavour == 'sky':
+            if ds.flavour == 'sky':
                 # Here, sky data is provided and obs needs to be generated
-                self.libdir_sky = self.data_source.libdir
-                self.fns_sky = self.data_source.fns
-                geomstr = 'unknown_skygeometry'
+                self.libdir_sky = ds.libdir
+                self.fns_sky = ds.fns
+                sky_params = None   # NOTE external sky dirs are not ours to label
             else:
                 # some flavour provided, and we need to generate the sky and obs maps from this.
-                hashc = get_hashcode([val['component'] for val in self.data_source.sec_info.values() if isinstance(val, dict) and 'component' in val])
-                geominfo = self.data_source.sky_lib.operator_info['lensing']['geominfo'] if 'lensing' in self.data_source.sky_lib.operator_info else self.data_source.sky_lib.operator_info['birefringence']['geominfo']
-                secondary_seed_string = "_fixed_secondary_seed{}".format(self.data_source.fixed_secondary_seed) if self.data_source.fixed_secondary_seed is not None else ""
-                geomstr = get_dirname(geominfo)+"_"+hashc+secondary_seed_string
-                
-                self.libdir_sky = opj(dirname_generator(self.data_source.libdir_suffix, self.data_source.geominfo), geomstr)
+                sky_ops = {op: info for op, info in ds.operator_info.items() if 'component' in info}   # chain order
+                remap_geominfo = sky_ops['lensing']['geominfo'] if 'lensing' in sky_ops else sky_ops['birefringence']['geominfo']
+                cls_fn = opj(ds.cls_lib.fid_info['libdir'], ds.cls_lib.fid_info['fn'])
+                self.libdir_sky = naming.sim_sky_dir(ds.libdir_suffix, {op: info['component'] for op, info in sky_ops.items()},
+                                                     cls_fn, ds.sky_lib.lm_max_sky, remap_geominfo, ds.fixed_secondary_seed)
+                sky_params = {
+                    'libdir_suffix': ds.libdir_suffix,
+                    'operator_order': ds.operator_order,
+                    'cls_file': os.path.basename(cls_fn),
+                    'cls_sha256': naming.content_hash(cls_fn),
+                    'lm_max_draw': ds.sky_lib.CMB_info['lm_max'],
+                    'lm_max_sky': ds.sky_lib.lm_max_sky,
+                    'fixed_secondary_seed': ds.fixed_secondary_seed,
+                    **{f'{op}.{k}': info[k] for op, info in sky_ops.items()
+                       for k in ('component', 'LM_max', 'lm_max', 'geominfo', 'epsilon', 'perturbative') if k in info},
+                    **{f'{op}.cl_modifier_factor': ds.sec_info[op].get('cl_modifier_factor', 1.0) for op in sky_ops},
+                }
                 self.fns_sky = self.set_basename_sky()
                 # NOTE for each operator, I need sec fns
                 self.fns_sec = {}
-                for op, operator_info in self.data_source.operator_info.items():
+                for op, operator_info in ds.operator_info.items():
                     self.fns_sec.update({op:{}})
                     if 'component' in operator_info:
                         for comp in operator_info['component']:
                             self.fns_sec[op][comp] = f'{op}_{comp}lm_{{}}.npy'
 
-            hashc = get_hashcode(self.data_source.obs_info['transfunction'])
-            nlev_round = dict2roundeddict(self.data_source.nlev)
-            self.libdir = opj(self.libdir_sky, get_dirname(sorted(nlev_round.items())), f'{hashc}')
+            tf_label = ds.obs_info.get('transfunction_label', DEFAULT_NotAValue)
+            assert isinstance(tf_label, str), "obs_info['transfunction_label'] is required: readable name of the transfer function, e.g. 'gauss1.5'"
+            self.libdir = naming.sim_obs_dir(self.libdir_sky, ds.nlev, tf_label, ds.geominfo)
+            obs_params = {
+                'nlev': ds.nlev,
+                'transfunction_label': tf_label,
+                'transfunction': np.asarray(ds.obs_info['transfunction']),
+                'geominfo': ds.geominfo,
+                'noise_geominfo': ds.obs_info['noise_info'].get('geominfo'),
+            }
             self.fns = self.set_basename_obs()
             
             # in init, only rank 0 enters in first round to set dirs etc.. so cannot use bcast
             if mpi.rank == 0:
-                if not os.path.exists(self.libdir):
-                    os.makedirs(self.libdir, exist_ok=True)
+                if sky_params is not None:
+                    naming.check_info(self.libdir_sky, 'sky', sky_params)
+                naming.check_info(self.libdir, 'obs', obs_params)   # creates the dir if new
                 if mpi.size > 1:
                     for dest in range(mpi.size):
                         if dest != mpi.rank:
@@ -146,23 +154,20 @@ class DataContainer:
                 if all(os.path.exists(opj(libdir, fns[f].format(idx))) for f in required_files for idx in idxs_):
                     _postrun_method()
                     if mpi.rank==0: log.info(f'will use {data_type} data at {libdir} with filenames {fns}')
-                    pass
                 else:
                     if mpi.rank==0: log.info(f'{data_type} data will be stored at {libdir} with filenames {fns}')
-                    pass
 
             check_and_log(self.libdir, self.fns, self._postrun_obs, "obs")
-            if self.data_source.flavour != 'sky':
+            if ds.flavour != 'sky':
                 if all(os.path.exists(opj(self.libdir_sky, self.fns_sec[sec][component].format(idx))) for sec in self.fns_sec.keys() for component in self.fns_sec[sec] for idx in idxs_):
                     check_and_log(self.libdir_sky, self.fns_sky, self._postrun_sky, "sky")
                 else:
                     if mpi.rank==0: log.info(f'sky data will be stored at {self.libdir_sky} with filenames {self.fns_sky}. All secondaries will be generated along the way')
-                    pass
 
-        self.cls_lib = self.data_source.cls_lib
-        self.obs_lib = self.data_source.obs_lib
+        self.cls_lib = ds.cls_lib
+        self.obs_lib = ds.obs_lib
 
-    
+
     def set_basename_sky(self):
         return {'T': 'Talmsky_{}.npy', 'E': 'Ealmsky_{}.npy', 'B': 'Balmsky_{}.npy'}
 
@@ -281,24 +286,6 @@ class DataContainer:
                 self.data_source.obs_lib.CMB_info['lm_max'] = list(self.data_source.obs_lib.lm_max_sky)
 
                 self.obs_lib = self.data_source.obs_lib
-
-                # NOTE dumping data_source info to readme
-                # config = get_config()
-                ds = self.data_source
-                info = {
-                    'flavour': ds.flavour,
-                    'libdir_suffix': ds.libdir_suffix,
-                    'fixed_secondary_seed': ds.fixed_secondary_seed,
-                    'geominfo': ds.geominfo,
-                    'operator_order': ds.operator_order,
-                    'sec_info': ds.sec_info,
-                    'operator_info': ds.operator_info,
-                    'CMB_info': ds.CMB_info,
-                    'obs_info': {k: v for k, v in ds.obs_info.items() if k != 'noise_info'},
-                    'noise_info': {k: v for k, v in ds.obs_info['noise_info'].items() if k != 'noise_lib'},
-                }
-                np.savetxt(ds.obs_lib.CMB_info['libdir'] + '/README_simulation_info.txt', np.array([str(info).replace(" '", "\n'")]), fmt="%s")
-
 
     def _postrun_sky(self):
         # NOTE if this class here decides to generate data, we need to update some parameters in the data_source object

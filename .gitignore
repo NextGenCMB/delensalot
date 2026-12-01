@@ -6,7 +6,7 @@ reconstruction/
 delensalot_temp/
 TESTSCRATCH/
 dev/*
-res/.DS_Store
+.DS_Store
 
 # protect notebooks
 first_steps/

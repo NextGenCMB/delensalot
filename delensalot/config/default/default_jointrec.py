@@ -79,6 +79,7 @@ DL_DEFAULT = {
                 'lm_max': [LMAX_SKY, LMAX_SKY],
             },
             'transfunction': gauss_beam(1.0/180/60 * np.pi, lmax=LMAX_SKY),
+            'transfunction_label': 'gauss1.0',
         },
         "operator_info": {
             'lensing': {

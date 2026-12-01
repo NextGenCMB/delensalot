@@ -39,6 +39,7 @@ delensalot_model = DELENSALOT_Model(
                 'nlev': {'P': 1.5, 'T': 1.5/np.sqrt(2)},
             },
             'transfunction': gauss_beam(1.5/180/60 * np.pi, lmax=4096),
+            'transfunction_label': 'gauss1.5',      # NOTE readable name for the sim directory (B5a)
         },
         operator_order = ['birefringence', 'lensing'],
         fixed_secondary_seed = None,

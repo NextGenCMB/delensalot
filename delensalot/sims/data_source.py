@@ -25,6 +25,7 @@ from delensalot.config.metamodel import DEFAULT_NotAValue as DNaV
 
 from delensalot.utility.utils_hp import Alm, almxfl, alm_copy
 from delensalot.utils import load_file_wsec, cli
+from delensalot.utility import naming
 from delensalot.sims import operator_secondary
 
 def check_dict(d):
@@ -73,16 +74,6 @@ def cld2clp(cld, lmax):
     factor = LL*(LL+1)
     return hp.almxfl(cld, cli(factor))
 
-def get_dirname(s):
-    return str(s).translate(str.maketrans({"(": "", ")": "", "{": "", "}": "", "[": "", "]": "", 
-                                            " ": "", "'": "", '"': "", ":": "_", ",": "_"}))
-def dict2roundeddict(d):
-    for k,v in d.items():
-        d[k] = float(np.around(v,3))
-    return d
-
-def dirname_generator(libdir_suffix, geominfo):
-    return os.environ['SCRATCH']+f'/delensalot_simulation/{libdir_suffix}/{get_dirname(geominfo)}'
 
 
 class IsoWhiteNoise:
@@ -95,9 +86,8 @@ class IsoWhiteNoise:
             self.geominfo = ('healpix', {'nside':2048})
         self.geom_lib = get_geom(self.geominfo)
         if noise_info.get('libdir', DNaV) == DNaV:
-            # NOTE libdir_suffix must match in two different classes.. here and in DataContainer
-            nlev_round = dict2roundeddict(noise_info['nlev'])
-            self.libdir = dirname_generator(libdir_suffix, geominfo) + f'/phas/{get_dirname(str(sorted(nlev_round.items())))}/'
+            # NOTE phases are unit variance: path from geometry only, nlev untouched (B5a)
+            self.libdir = naming.noise_phase_dir(libdir_suffix, self.geominfo)
             self.pix_lib_phas = phas.pix_lib_phas(self.libdir, 3, (self.geom_lib.npix(),))
             noise_info['libdir'] = DNaV # self.libdir
             noise_info['spin'] = 2
@@ -109,7 +99,6 @@ class IsoWhiteNoise:
         self.noise_info = noise_info
 
         self.cacher = cachers.cacher_mem(safe=True)
-
 
     def get_sim_noise(self, idx, space, field, spin=2):
         """_summary_
