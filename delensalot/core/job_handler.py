@@ -4,6 +4,7 @@
 """
 import logging
 log = logging.getLogger(__name__)
+from delensalot.utility import fiducial_spectra
 from logdecorator import log_on_start, log_on_end
 # from delensalot.config.etc import logger
 
@@ -99,14 +100,13 @@ class DataContainer:
                 # some flavour provided, and we need to generate the sky and obs maps from this.
                 sky_ops = {op: info for op, info in ds.operator_info.items() if 'component' in info}   # chain order
                 remap_geominfo = sky_ops['lensing']['geominfo'] if 'lensing' in sky_ops else sky_ops['birefringence']['geominfo']
-                cls_fn = opj(ds.cls_lib.fid_info['libdir'], ds.cls_lib.fid_info['fn'])
                 self.libdir_sky = naming.sim_sky_dir(ds.libdir_suffix, {op: info['component'] for op, info in sky_ops.items()},
-                                                     cls_fn, ds.sky_lib.lm_max_sky, remap_geominfo, ds.fixed_secondary_seed)
+                                                     fiducial_spectra.spectra_tag(ds.cls_lib.fid_info), ds.sky_lib.lm_max_sky,
+                                                     remap_geominfo, ds.fixed_secondary_seed)
                 sky_params = {
                     'libdir_suffix': ds.libdir_suffix,
                     'operator_order': ds.operator_order,
-                    'cls_file': os.path.basename(cls_fn),
-                    'cls_sha256': naming.content_hash(cls_fn),
+                    'spectra': ds.cls_lib.files,          # NOTE every spectrum file with its content hash -> spectra.<relpath> = <sha8>
                     'lm_max_draw': ds.sky_lib.CMB_info['lm_max'],
                     'lm_max_sky': ds.sky_lib.lm_max_sky,
                     'fixed_secondary_seed': ds.fixed_secondary_seed,

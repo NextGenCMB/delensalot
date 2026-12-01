@@ -9,6 +9,7 @@ from os.path import join as opj
 import logging
 log = logging.getLogger(__name__)
 
+
 import numpy as np
 import hashlib
 import itertools
@@ -30,8 +31,8 @@ from delensalot.config.config_helper import PLANCKLENS_keys, generate_plancklens
 from delensalot.config.metamodel import DEFAULT_NotAValue as DNaV
 from delensalot.config.metamodel.delensalot_mm import DELENSALOT_Concept
 from delensalot.config.etc.errorhandler import DelensalotError
-from delensalot.utils import cli, camb_clfile
-from delensalot.utility import naming
+from delensalot.utils import cli
+from delensalot.utility import naming, fiducial_spectra
 
 # from delensalot.core.helper import memorytracker
 # memorytracker.MemoryTracker()
@@ -180,7 +181,8 @@ def process_all_components(dl, cf, data_source=None):
         dl.data_key = cf.analysis.estimator_key[-2:]
 
 
-def build_cls_filt_from_container(data_container, dl):
+def build_cls_filt(dl):
+    """unlensed CMB spectra for the MAP Wiener-filter prior, from the analysis fiducial (B8)"""
     if dl.data_key == "tp":
         allowed_keys = ["tt", "ee", "te"]
     elif dl.data_key in ["p", "ee", "eb"]:
@@ -188,9 +190,8 @@ def build_cls_filt_from_container(data_container, dl):
     elif dl.data_key == "tt":
         allowed_keys = ["tt"]
     else:
-        allowed_keys = list(data_container.cls_lib.Cl_dict.keys())
-    return {key: val[: dl.lm_max_pri[0] + 1]
-            for key, val in data_container.cls_lib.Cl_dict.items() if key in allowed_keys}
+        allowed_keys = list(dl.cls_unl.keys())
+    return {key: val[: dl.lm_max_pri[0] + 1] for key, val in dl.cls_unl.items() if key in allowed_keys}
 
 
 def build_chain_descr(dl, cf):
@@ -328,10 +329,16 @@ class l2base_Transformer:
             dl.Lmin = {comp: cf.analysis.Lmin if isinstance(cf.analysis.Lmin, int) or len(cf.analysis.Lmin) == 1 
                     else cf.analysis.Lmin[i] for i, comp in enumerate(complist_sorted)}
         dl.noLmin = {key: 1. for key in dl.Lmin.keys()}
-        dl.CLfids = dl.data_source.get_CLfids(0, dl.analysis_secondary, dl.Lmin)
-        dl.CLfidsNoLmin = dl.data_source.get_CLfids(0, dl.analysis_secondary, dl.noLmin)
 
-        dl.cls_len = camb_clfile(an.cls_len)
+        # NOTE everything the reconstruction assumes comes from analysis.fid_info; None = the sim truth
+        fid_info = an.fid_info if isinstance(an.fid_info, dict) else cf.data_source.fid_info
+        assert isinstance(fid_info, dict), "set analysis.fid_info (no data_source.fid_info to fall back on, e.g. flavour 'obs')"
+        sp = fiducial_spectra.load_spectra(fid_info)
+
+        dl.cls_len = sp['len']
+        dl.cls_unl = {**sp['unl'], **{k: v for cls in sp['sec'].values() for k, v in cls.items()}}
+        dl.CLfids = fiducial_spectra.cut_CLfids(sp['sec'], dl.analysis_secondary, dl.Lmin)
+        dl.CLfidsNoLmin = fiducial_spectra.cut_CLfids(sp['sec'], dl.analysis_secondary, dl.noLmin)
         dl.zbounds = (-1,1)
         dl.zbounds_len = (-1,1)
         dl.transferfunction = utils_plancklens.gauss_beamtransferfunction(an.beam_FWHM, dl.lm_max_sky, an.lmin_teb, an.transfer_has_pixwindow, cf.noisemodel.geominfo)
@@ -458,7 +465,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 "TP_strategy": dl.TP_strategy, # TODO this could be a different value for each secondary
                 "libdir": opj(get_TEMP_dir(cf), 'QE', keystring),
                 "cls_len": dl.cls_len,
-                "cls_unl": dl.data_source.cls_lib.Cl_dict,
+                "cls_unl": dl.cls_unl,
                 "lm_max_ivf": dl.lm_max_sky,
                 "lm_max_qlm": dl.LM_max, # TODO this could be a different value for each secondary
                 "zbounds": dl.zbounds,
@@ -537,7 +544,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 "libdir": opj(libdir, "filter/"),
                 "add_operator": add_op,
                 "chain_descr": build_chain_descr(dl, cf)(dl.lm_max_pri[0], cf.maprec.cg_tol),
-                "cls_filt": build_cls_filt_from_container(data_container, dl),
+                "cls_filt": build_cls_filt(dl),
                 "sht_tr": dl.sht_tr,
             }
             wfivf_filter = Filter(MAP_wfivf_desc)

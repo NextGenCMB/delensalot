@@ -35,10 +35,9 @@ DL_DEFAULT = {
         'libdir_suffix': 'generic',
         'geominfo': ('healpix', {'nside': 2048}),
         'fid_info': {
-            'libdir': opj(os.path.dirname(delensalot.__file__), 'data', 'cls'),
-            'fn': 'FFP10_wdipole_secondaries_lens_birefringence.dat',
-            'libdir_sec': DNaV,
-            'fn_sec': DNaV,
+            'camb': 'FFP10_wdipole',
+            'lensing': {'ww': 'curl_postborn_FFP10.dat'},
+            'birefringence': {'ff': 'birefringence_scaleinv_ACB1e-07.dat'},
         },
         "CMB_info": {
             'space': 'cl',
@@ -113,7 +112,6 @@ DL_DEFAULT = {
         'lmin_teb': (2, 2, 200),
         'idxs_mf': [],
         'mask_fn': None,
-        'cls_len': opj(os.path.dirname(delensalot.__file__), 'data', 'cls', 'FFP10_wdipole_lensedCls_secondaries_lens_birefringence.dat'),
         'beam_FWHM': 1.0,
         'transfer_has_pixwindow': False,
                 'secondary': {

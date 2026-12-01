@@ -228,40 +228,6 @@ def camb_clfile(fname, lmax=None):
         cls['pe'][ell[idc]] = cols[7][idc] / wptpe(ell[idc])
     return cls
 
-
-def camb_clfile_wsec(fname, lmax=None, CMB_components=['tt', 'ee', 'bb', 'te'], sec_components=['pp', 'pt', 'pe', 'ww', 'wt', 'we', 'wp', 'ff', 'ft', 'fe', 'fp', 'fw']):
-    """CAMB spectra (lenspotentialCls, lensedCls or tensCls types) returned as a dict of numpy arrays.
-
-    Args:
-        fname (str): path to CAMB output file
-        lmax (int, optional): outputs cls truncated at this multipole.
-
-    """
-    cols = np.loadtxt(fname).transpose()
-    ell = np.int_(cols[0])
-    if lmax is None: lmax = ell[-1]
-    assert ell[-1] >= lmax, (ell[-1], lmax)
-    cls = {k : np.zeros(lmax + 1, dtype=float) for k in CMB_components}
-    w = ell * (ell + 1) / (2. * np.pi)  # weights in output file
-    idc = np.where(ell <= lmax) if lmax is not None else np.arange(len(ell), dtype=int)
-    for i, k in enumerate(CMB_components):
-        cls[k][ell[idc]] = cols[i + 1][idc] / w[idc]
-    if len(cols) > 5:
-        for i, k in enumerate(sec_components):
-            cls[k] = np.zeros(lmax + 1, dtype=float)
-        wpp = lambda ell : ell ** 2 * (ell + 1) ** 2 / (2. * np.pi)
-        wptpe = lambda ell : np.sqrt(ell.astype(float) ** 3 * (ell + 1.) ** 3) / (2. * np.pi)
-        for i, k in enumerate(sec_components):
-            if i in [1,2,4,5]:
-                cls[k][ell[idc]] = cols[i+len(CMB_components)+1] / wptpe(ell[idc])
-            elif i in [0,3,5,6]:
-                cls[k][ell[idc]] = cols[i+len(CMB_components)+1] / wpp(ell[idc])
-            elif i in [7,8,9,10,11,12]:
-                cls[k][ell[idc]] = cols[i+len(CMB_components)+1]
-
-    return cls
-
-
 def cls2dls(cls):
     """Turns cls dict. into camb cl array format"""
     keys = ['tt', 'ee', 'bb', 'te']
@@ -299,8 +265,7 @@ def load_file(fn, lmax=None, ifield=0):
         return fits.open(fn)[0].data
         # return hp.read_map(fn, field=ifield)
     elif fn.endswith('.dat'):
-        assert ifield==0, 'ifield not implemented for dat files'
-        return camb_clfile(fn)
+        assert 0, f"{fn}: spectra are read with utility/fiducial_spectra.load_spectra, not load_file_wsec"
     
 def load_file_wsec(fn, lmax=None, ifield=0, cmb_components=['tt', 'ee', 'bb', 'te'], sec_components=['pp', 'pt', 'pe', 'ww', 'wt', 'we', 'wp', 'ff', 'ft', 'fe', 'fp', 'fw']):
     if fn.endswith('.npy'):
@@ -310,8 +275,7 @@ def load_file_wsec(fn, lmax=None, ifield=0, cmb_components=['tt', 'ee', 'bb', 't
         # print(fits.open(fn)[1].header)
         return hp.read_map(fn, field=ifield)
     elif fn.endswith('.dat'):
-        assert ifield==0, 'ifield not implemented for dat files'
-        return camb_clfile_wsec(fn)
+        assert 0, f"{fn}: spectra are read with utility/fiducial_spectra.load_spectra, not load_file_wsec"
 
 def ztruncify(m:np.ndarray, zbounds:np.array[tuple[float, float]]):
     """truncify list of maps (or single map) and return only pixels along the zbounds

@@ -70,7 +70,7 @@ class DELENSALOT_Analysis(DELENSALOT_Concept):
         lm_max_blt (tuple[int]):            maximum `\ell` and m for which B-lensing template is calculated
         mask (list[str]):                   TBD
         lmin_teb (int):                     minimum `\ell` and m of the data which the reconstruction uses, and is set to zero below via the transfer function
-        cls_len (str):                      path to the fiducial lensed CAMB-like CMB data
+        fid_info (dict):                    fiducial spectra the reconstruction assumes, same form as DELENSALOT_DataSource.fid_info; None = the sim truth (data_source.fid_info)
         cpp (str):                          path to the power spectrum of the prior for the iterative reconstruction
         beam (float):                       The beam used in the filters
     """
@@ -84,7 +84,7 @@ class DELENSALOT_Analysis(DELENSALOT_Concept):
     mask_fn =               attr.field(default=DEFAULT_NotAValue)
     Lmin =                  attr.field(default=DEFAULT_NotAValue)
     lmin_teb =              attr.field(default=DEFAULT_NotAValue)
-    cls_len =               attr.field(default=DEFAULT_NotAValue)
+    fid_info =              attr.field(default=None)
     beam_FWHM =             attr.field(default=DEFAULT_NotAValue)
     transfer_has_pixwindow =attr.field(default=DEFAULT_NotAValue)
     CLfids =                attr.field(default=DEFAULT_NotAValue)

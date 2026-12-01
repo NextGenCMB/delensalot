@@ -1,0 +1,5 @@
+# CAMB set: the files of one CAMB run (paths relative to data/cls)
+unl  = FFP10_wdipole_lenspotentialCls.dat
+len  = FFP10_wdipole_lensedCls.dat
+grad = FFP10_wdipole_gradlensedCls.dat
+ini  = FFP10_wdipole_params.ini

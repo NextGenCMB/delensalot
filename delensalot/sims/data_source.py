@@ -23,6 +23,7 @@ from plancklens.sims import phas
 from delensalot.core import cachers
 from delensalot.config.metamodel import DEFAULT_NotAValue as DNaV
 
+from delensalot.utility import fiducial_spectra
 from delensalot.utility.utils_hp import Alm, almxfl, alm_copy
 from delensalot.utils import load_file_wsec, cli
 from delensalot.utility import naming
@@ -197,24 +198,21 @@ class Cls:
     """class for accessing CAMB-like file for CMB power spectra, optionally a distinct file for the lensing field (grad and curl component), and birefringence
     """    
     def __init__(self, fid_info=DNaV, seccomp=DNaV):
-        # TODO add support for field-field (phi-bf) correlations
         assert seccomp != DNaV, "need to provide seccomp"
-        assert fid_info != DNaV, "need to provide fid_info"
-
+        assert isinstance(fid_info, dict) and 'camb' in fid_info, "fid_info takes {'camb': <set>, <secondary>: {<comp*2>: <add-on file(s)>}}, see utility/fiducial_spectra.py"
         self.all_secondaries_components = {
             'lensing': ['pp', 'ww'],
             'birefringence': ['ff'],
         }
-
-        if fid_info['libdir'] == DNaV:
-            if fid_info['fn'] == DNaV:
-                assert 0, "need to provide libdir or at least fn in CMB_info"
-        self.Cl_dict = load_file_wsec(opj(fid_info['libdir'], fid_info['fn']))
-        if 'libdir_sec' in fid_info and 'fn_sec' in fid_info:
-            if all([val != DNaV for val in [fid_info['libdir_sec'], fid_info['fn_sec']]]):
-                if opj(fid_info['libdir'], fid_info['fn']) != opj(fid_info['libdir_sec'], fid_info['fn_sec']):
-                    self.Cl_dict.update(load_file_wsec(opj(fid_info['libdir_sec'], fid_info['fnfn_sec'])))
-
+        sp = fiducial_spectra.load_spectra(fid_info)
+        # NOTE same keys as before (tt ee bb te pp pt pe + secondary autos), so get_fidCMB / get_fidsec are unchanged
+        self.Cl_dict = dict(sp['unl'])
+        for sec, cls in sp['sec'].items():
+            for k, cl in cls.items():
+                assert k not in self.Cl_dict or sec == 'lensing' and k in ('pp', 'pt', 'pe'), f"spectrum key '{k}' defined by two secondaries"
+                self.Cl_dict[k] = cl
+        self.files = sp['files']   # NOTE {relpath: sha8}, recorded in the sky data.info
+        self.Cl_dict_len = sp['len']
         self.fid_info = fid_info
         self.seccomp = seccomp
 
@@ -498,11 +496,9 @@ class Xpri:
 class Xsky:
     """class for generating lensed CMB and phi realizations from priensed realizations, using lenspyx for the lensing operation
     """    
-    def __init__(self, pri_lib=DNaV, geominfo=DNaV, CMB_info=DNaV, operator_info=DNaV, fixed_secondary_seed=None, operator_order=DNaV, gaussianized_sims=DNaV):
+    def __init__(self, pri_lib=DNaV, geominfo=DNaV, CMB_info=DNaV, operator_info=DNaV, fixed_secondary_seed=None, operator_order=DNaV, gaussianized_sims=DNaV, cls_len=DNaV):
         self.gaussianized_sims = gaussianized_sims
-        from delensalot.utils import camb_clfile
-        _here = os.path.dirname(os.path.abspath(__file__))  # /path/to/sims/
-        self.Cl_dict_len = camb_clfile(opj(_here,"..", "data/cls/FFP10_wdipole_lensedCls_secondaries_lens_birefringence.dat"))
+        self.Cl_dict_len = cls_len   # NOTE lensed spectra of the sim truth's CAMB set
 
         self.geominfo = geominfo
         if geominfo == DNaV:
@@ -1034,7 +1030,7 @@ class DataSource:
                 assert CMB_info['space'] in ['map','alm'], "sky CMB data can only be in map or alm space"
                 assert not (contains_DNaV(obs_info)), "need to provide complete obs_info"
                 self.cls_lib = Cls(fid_info=copy.deepcopy(fid_info), seccomp=seccomp)
-                self.sky_lib = Xsky(pri_lib=DNaV, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), operator_info=copy.deepcopy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims)
+                self.sky_lib = Xsky(pri_lib=DNaV, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), operator_info=copy.deepcopy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims, cls_len=self.cls_lib.Cl_dict_len)
                 
                 self.libdir = self.sky_lib.CMB_info['libdir']
                 self.fns = self.sky_lib.CMB_info['fns']
@@ -1045,7 +1041,7 @@ class DataSource:
                 self.cls_lib = Cls(fid_info=copy.deepcopy(fid_info), seccomp=seccomp)
 
                 self.pri_lib = Xpri(cls_lib=self.cls_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), sec_info=copy.deepcopy(sec_info))
-                self.sky_lib = Xsky(pri_lib=self.pri_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), operator_info=copy.deepcopy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims)
+                self.sky_lib = Xsky(pri_lib=self.pri_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), operator_info=copy.deepcopy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims, cls_len=self.cls_lib.Cl_dict_len)
 
             if obs_info['noise_info'].get('libdir', DNaV) == DNaV:
                 noise_lib = IsoWhiteNoise(geominfo=geominfo, noise_info=obs_info['noise_info'], libdir_suffix=libdir_suffix)
@@ -1131,13 +1127,6 @@ class DataSource:
                 if os.path.exists(opj(self.libdir, self.CMB_info['fns']['T'].format(idx))):
                     return True
         return False
-    
-
-    def get_CLfids(self, idx, dct, Lmin):
-        return {sec: {
-            comp * 2: np.where(np.arange(len(obj := self.get_fidsec(idx, secondary=sec, component=comp * 2, return_nonrec=True))) < Lmin[comp], 0, obj)
-            for comp in secinfo['component']}
-                for sec, secinfo in dct.items()}
         
     # compatibility with Plancklens
     def hashdict(self):

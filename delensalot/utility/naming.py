@@ -22,7 +22,7 @@ def fmt(x):
         return f'{float(x):.4g}'
     if isinstance(x, (list, tuple, np.ndarray)):
         return '-'.join(fmt(v) for v in x)
-    return ''.join(c for c in str(x) if c.isalnum() or c in '.-_')
+    return ''.join(c for c in str(x) if c.isalnum() or c in '.-_+')
 
 def seg(key, val):
     return f'{key}{fmt(val)}'
@@ -53,11 +53,12 @@ def noise_phase_dir(libdir_suffix, geominfo):
     # NOTE phases are unit variance: geometry only, no nlev
     return opj(sim_chain_dir(libdir_suffix), join_segs('phas', geom_seg(geominfo)))
 
-def sim_sky_dir(libdir_suffix, components, cls_fn, lm_max_sky, remap_geominfo, fixed_secondary_seed=None):
-    """components: {sec: [comps]} in chain order, e.g. {'birefringence': ['f'], 'lensing': ['p', 'w']} -> f-pw"""
+def sim_sky_dir(libdir_suffix, components, spectra_tag, lm_max_sky, remap_geominfo, fixed_secondary_seed=None):
+    """components: {sec: [comps]} in chain order, e.g. {'birefringence': ['f'], 'lensing': ['p', 'w']} -> f-pw;
+    spectra_tag: fiducial_spectra.spectra_tag(fid_info), e.g. FFP10_wdipole+curl_postborn_FFP10+birefringence_scaleinv_ACB1e-07"""
     name = join_segs(
         '-'.join(''.join(c) for c in components.values()),
-        'cls-' + fmt(os.path.splitext(os.path.basename(cls_fn))[0]),
+        'cls-' + fmt(spectra_tag),
         band_seg(lm_max_sky),
         geom_seg(remap_geominfo),
         seg('secseed', fixed_secondary_seed) if fixed_secondary_seed is not None else '')

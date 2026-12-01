@@ -21,10 +21,9 @@ DL_DEFAULT = {
         'geominfo': ('healpix',{'nside': 2048}), # NOTE this is the geometry for any map generated as the final result
         'maps': DNaV,
         'fid_info': {
-            'libdir': opj(os.path.dirname(delensalot.__file__), 'data', 'cls'),
-            'fn': 'FFP10_wdipole_secondaries_lens_pmf.dat',
-            'libdir_sec': DNaV,
-            'fn_sec': DNaV,
+            'camb': 'FFP10_wdipole',
+            'lensing': {'ww': 'curl_postborn_FFP10.dat'},
+            'birefringence': {'ff': 'pmf_faraday_legacy.dat'},
         },
         "CMB_info": {
             'space': 'cl',
@@ -95,7 +94,6 @@ DL_DEFAULT = {
         'lmin_teb': (2, 2, 200),
         'idxs_mf': [],
         'mask_fn': None,
-        'cls_len': opj(os.path.dirname(delensalot.__file__), 'data', 'cls', 'FFP10_wdipole_lensedCls_secondaries_lens_birefringence.dat'),
         'beam_FWHM': 1.0,
         'transfer_has_pixwindow': False,
         'secondary': {
