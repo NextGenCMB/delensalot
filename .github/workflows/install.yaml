@@ -10,10 +10,10 @@ jobs:
     name: Python ${{ matrix.python-version }} — ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13"]
+      fail-fast: false      # show all failures, not just the first
+        matrix:
+        os: [ubuntu-24.04]          # ubuntu-latest = 26.04 has no Python 3.9 build
+        python-version: ["3.9", "3.10", "3.11", "3.12"]
         include:
           - os: macos-latest
             python-version: "3.10"
