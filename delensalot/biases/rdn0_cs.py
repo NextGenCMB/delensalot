@@ -742,6 +742,7 @@ def compute_ss_ds_cross(qe_key: str, itr: int, mcs: np.ndarray, nlev_sim: dict, 
     mpi.barrier()
     
     for idx in np.unique(mcs)[mpi.rank::mpi.size]:
+        i, j = int(idx), ss_dict[int(idx)]
         cpp_comb = np.zeros(itlibs[splits[0]].lmax_qlm + 1)
         for spa, spb in split_combinations:
             cpp_comb += np.loadtxt(fn_ss(i, j, spa, spb))
