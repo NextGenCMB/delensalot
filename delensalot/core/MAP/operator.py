@@ -151,7 +151,7 @@ class Secondary:
                 if adjoint:
                     to_map = False
                 else:
-                    to_map = (out == 'map') if last else isinstance(nxt, Birefringence)
+                    to_map = (out == 'map') if last else (isinstance(nxt, Birefringence) or (out == 'map' and isinstance(nxt, Screening)))
                 obj = operator.act(obj, spin=2 if spin is None else spin, adjoint=adjoint, backwards=adjoint, out_sht_mode=out_sht_mode, nomagn=nomagn, out='map' if to_map else 'alm')
                 space = 'map' if to_map else 'alm'
             else:
@@ -229,7 +229,8 @@ class Lensing(Operator):
                 return np.array([tlm.squeeze(), *eblm, np.zeros_like(tlm.squeeze())]) if out_sht_mode == 'GRAD_ONLY' else np.array([tlm.squeeze(), *eblm])
             else:
                 if out == 'map':
-                    tmap = self.ffi.gclm2lenmap(np.atleast_2d(obj[0]), lmax, spin, False) if self.data_key in ['tt', 'tp'] else np.zeros(shape=(1,self.ffi.geom.npix()))
+                    # T is spin 0 (gclm2lenmap returns a 1d map for spin 0), E/B spin 2 -> always (T, Q, U)
+                    tmap = np.atleast_2d(self.ffi.gclm2lenmap(np.atleast_2d(obj[0]), lmax, 0, False)) if self.data_key in ['tt', 'tp'] else np.zeros(shape=(1,self.ffi.geom.npix()))
                     ebmap = self.ffi.gclm2lenmap(np.atleast_2d(obj[1:]), lmax, spin, False) if self.data_key in ['p', 'ee', 'eb', 'bb', 'tp'] else np.zeros(shape=(2,self.ffi.geom.npix()))
                     return np.array([*tmap, *ebmap])
                
@@ -369,50 +370,46 @@ class Screening(Operator):
 
         self.perturbative = operator_desc["perturbative"]
         self.sht_tr = operator_desc["sht_tr"]
-        self.screen = operator_desc.get("screen", "pol")  # 'pol' or 'all'
+        self.screen = operator_desc.get("screen", "all")  # 'all' (T, Q, U) or 'pol' (Q, U only)
 
         self.set_field(np.zeros((1, Alm.getsize(*self.LM_max)), dtype=complex))
 
     @log_on_start(logging.DEBUG, "screening", logger=log)
-    def act(self, obj, spin=None, adjoint=False, backwards=False, out_sht_mode=None):
-        assert obj.shape[0] == 3, "obj must have 3 components"
-
-        # Forward screening: exp(-dtau). The true adjoint is the same
-        # multiplication, not exp(+dtau). exp(+dtau) is only the inverse
-        # operation and should be used for explicit backwards/de-screening calls.
+    def act(self, obj, spin=None, adjoint=False, backwards=False, out_sht_mode=None, space_in='alm', space_out='alm'):
+        """X -> exp(-tau) X on T (if screen == 'all'), Q, U.
+        Self-adjoint: adjoint is the same multiplication. backwards (de-screening) is exp(+tau)."""
+        assert out_sht_mode != 'GRAD_ONLY', "GRAD_ONLY not meaningful for scalar screening"
         sign = -1.0 if adjoint else (+1.0 if backwards else -1.0)
+        fac = 1.0 + sign * self.dtau if self.perturbative else np.exp(sign * self.dtau)
+        screen_T = self.screen == "all" and self.data_key in ['tt', 'tp']
 
-        if self.perturbative:
-            fac = 1.0 + sign * self.dtau
+        if space_in == 'alm':
+            assert obj.shape[0] == 3, "alm input must have 3 components"
+            lmax = Alm.getlmax(np.max([len(o) for o in obj]), None)
+            mmax = self.lm_max[1] if self.lm_max[1] <= lmax else lmax
+            Tlm = obj[0]
+            T = self.lenjob_geomlib.alm2map(Tlm, lmax, mmax, self.sht_tr) if (screen_T or space_out == 'map') else None
+            Q, U = self.lenjob_geomlib.alm2map_spin(obj[1:], 2, lmax, mmax, self.sht_tr)
+        elif space_in == 'map':
+            # Lensing.act with out='map' returns (T, Q, U), T zeros if no temperature data
+            obj = np.atleast_2d(obj)
+            assert obj.shape[0] == 3, f"map input has shape {obj.shape}"
+            lmax, mmax = self.lm_max
+            Tlm = None
+            T, Q, U = obj[0], obj[1], obj[2]
         else:
-            fac = np.exp(sign * self.dtau)
+            raise ValueError(space_in)
 
-        # Map-space path. This is needed when a previous operator, e.g. lensing
-        # in gradient mode, has already produced spin maps. Scalar screening is
-        # just multiplication and is independent of the spin of the map.
-        if obj[0].size == self.lenjob_geomlib.npix():
-            out = np.array(obj, copy=True)
-            if self.screen == "all" and self.data_key in ['tt', 'tp']:
-                out[0] *= fac
-            out[1] *= fac
-            out[2] *= fac
-            return out
+        if screen_T:
+            T = fac * T
+        Q, U = fac * Q, fac * U
 
-        lmax = Alm.getlmax(obj[0].size, None)
-
-        Q, U = self.lenjob_geomlib.alm2map_spin(obj[1:], 2, lmax, lmax, self.sht_tr)
-        Elm_s, Blm_s = self.lenjob_geomlib.map2alm_spin(np.array([fac * Q, fac * U]), 2, lmax, lmax, self.sht_tr)
-
-        if self.screen == "all" and self.data_key in ['tt', 'tp']:
-            T = self.lenjob_geomlib.alm2map(obj[0], lmax, lmax, self.sht_tr)
-            Tlm_s = self.lenjob_geomlib.map2alm(fac * T, lmax, lmax, self.sht_tr)
-        else:
-            Tlm_s = obj[0]
-
-        if out_sht_mode == 'GRAD_ONLY':
-            assert 0, "GRAD_ONLY not meaningful for scalar screening"
-
-        return np.array([Tlm_s, Elm_s, Blm_s])
+        if space_out == 'map':
+            return np.array([T, Q, U])
+        Elm, Blm = self.lenjob_geomlib.map2alm_spin(np.array([Q, U]), 2, lmax, mmax, self.sht_tr)
+        if Tlm is None or screen_T:
+            Tlm = self.lenjob_geomlib.map2alm(T, lmax, mmax, self.sht_tr)
+        return np.array([Tlm, Elm, Blm])
 
     def set_field(self, fieldlm):
         assert np.atleast_2d(fieldlm).shape[0] == 1, "tau is a single scalar field"

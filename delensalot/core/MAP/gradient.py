@@ -604,7 +604,7 @@ class ScreeningGradientSub(GradSub):
 
         self.gradient_operator = self._get_operator(desc["sec_operator"])
         self.data_key = desc.get("data_key", None)
-        self.screen = desc.get("screen", "pol")
+        self.screen = desc.get("screen", "all")
 
         if desc["sec_operator"].operators[0].ID == "screening":
             self.lm_max = config.lm_max_pri

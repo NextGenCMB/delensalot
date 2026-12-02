@@ -99,7 +99,7 @@ class DataContainer:
             else:
                 # some flavour provided, and we need to generate the sky and obs maps from this.
                 sky_ops = {op: info for op, info in ds.operator_info.items() if 'component' in info}   # chain order
-                remap_geominfo = sky_ops['lensing']['geominfo'] if 'lensing' in sky_ops else sky_ops['birefringence']['geominfo']
+                remap_geominfo = sky_ops['lensing']['geominfo'] if 'lensing' in sky_ops else next(iter(sky_ops.values()))['geominfo']
                 self.libdir_sky = naming.sim_sky_dir(ds.libdir_suffix, {op: info['component'] for op, info in sky_ops.items()},
                                                      fiducial_spectra.spectra_tag(ds.cls_lib.fid_info), ds.sky_lib.lm_max_sky,
                                                      remap_geominfo, ds.fixed_secondary_seed)

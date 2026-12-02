@@ -26,7 +26,9 @@ def _resp_project(QE, src, RG, RC, RGC, RCG, Lmax):
     RCG = np.asarray(RCG)[:Lmax+1]
 
     if QE in ("p", "p_p", "p_eb", "p_be", "p_ee", "ptt"):
-        return RG if src == "p" else z
+        if src == "p": return RG
+        if src == "f": return RG   # lensing gradient responds to screening (both parity-even)
+        return z
 
     if QE in ("x", "x_p", "x_eb", "x_be", "x_ee", "xtt"):
         if src == "x": return RC
@@ -39,8 +41,9 @@ def _resp_project(QE, src, RG, RC, RGC, RCG, Lmax):
         return z
 
     # plancklens screening / modulation source key
-    if QE == "f_p":
-        return RG if src == "f" else z
+    if QE in ("f", "f_p", "ftt"):
+        if src in ("f", "p"): return RG
+        return z
 
     raise ValueError(f"Unsupported QE key {QE} in _resp_project")
 

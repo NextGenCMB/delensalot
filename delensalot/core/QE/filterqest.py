@@ -61,7 +61,7 @@ class PlancklensInterface:
     def _qe_data_part(self, key):
         if "_" in key:
             return key.split("_", 1)[1]
-        if key in ["p"]:
+        if key in ["p", "f"]:
             return "tp"
         if key.endswith("tt"):
             return "tt"
