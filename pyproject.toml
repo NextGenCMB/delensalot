@@ -11,6 +11,7 @@ license = { text = "MIT" }
 authors = [
     { name = "Julien Carron",      email = "to.jcarron@gmail.com" },
     { name = "Sebastian Belkner",  email = "to.sebastianbelkner@gmail.com" },
+    { name = "Louis Legrand",  email = "to.llegrand@cbpf.br" },
 ]
 requires-python = ">=3.9"
 dependencies = [
