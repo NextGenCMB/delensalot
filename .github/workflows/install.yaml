@@ -11,8 +11,8 @@ jobs:
 
     strategy:
       fail-fast: false      # show all failures, not just the first
-      matrix:
-        os: [ubuntu-latest]
+        matrix:
+        os: [ubuntu-24.04]          # ubuntu-latest = 26.04 has no Python 3.9 build
         python-version: ["3.9", "3.10", "3.11", "3.12"]
         include:
           # Spot-check macOS on the oldest and newest supported Pythons
