@@ -7,6 +7,20 @@ import numpy as np
 
 from delensalot.utility.utils_hp import alm_copy, alm_splice
 from delensalot.core.cg import cd_solve, cd_monitors
+from delensalot.core.opfilt import opfilt_base
+
+
+def _degrade(n_inv_filt, nside, lmax, set_deflection_to_zero):
+    """Degrades a filter for a multigrid stage, whatever its degrade() signature.
+
+        delensalot MAP filters take (nside, lmax, mmax, set_deflection_to_zero).
+        plancklens alm_filter_ninv (e.g. used by the masked-sky QE) only takes (nside).
+
+    """
+    if isinstance(n_inv_filt, opfilt_base.alm_filter_wl):
+        return n_inv_filt.degrade(nside, lmax, lmax, set_deflection_to_zero=set_deflection_to_zero)
+    return n_inv_filt.degrade(nside)
+
 
 class multigrid_stage(object):
     def __init__(self, ids, pre_ops_descr, lmax, nside, iter_max, eps_min, tr, cache):
@@ -139,7 +153,7 @@ def parse_pre_op_descr(pre_op_descr, **kwargs):
     
     elif re.match("diag_cl\Z", pre_op_descr):
         # TODO: the lmin, which defines the min ell below which it is the dense block, is never used ?
-        return kwargs['opfilt'].pre_op_diag(kwargs['s_cls'], kwargs['n_inv_filt'].degrade(kwargs['nside'], kwargs['lmax'], kwargs['lmax'], set_deflection_to_zero=kwargs['no_lensing']))
+        return kwargs['opfilt'].pre_op_diag(kwargs['s_cls'], _degrade(kwargs['n_inv_filt'], kwargs['nside'], kwargs['lmax'], kwargs['no_lensing']))
         # return kwargs['opfilt'].pre_op_diag(kwargs['s_cls'], kwargs['n_inv_filt'])
     
     # elif re.match("dense\Z", pre_op_descr):
@@ -154,7 +168,7 @@ def parse_pre_op_descr(pre_op_descr, **kwargs):
 
         print('creating dense preconditioner. (nside = %d, lmax = %d, cache = %s)' % (
         kwargs['nside'], kwargs['lmax'], dense_cache_fname))
-        fwd_op = kwargs['opfilt'].fwd_op(kwargs['s_cls'], kwargs['n_inv_filt'].degrade(kwargs['nside'], kwargs['lmax'], kwargs['lmax'], set_deflection_to_zero=kwargs['no_lensing_dense']))
+        fwd_op = kwargs['opfilt'].fwd_op(kwargs['s_cls'], _degrade(kwargs['n_inv_filt'], kwargs['nside'], kwargs['lmax'], kwargs['no_lensing_dense']))
         return kwargs['opfilt'].pre_op_dense(kwargs['lmax'], fwd_op, cache_fname=dense_cache_fname)
     
     elif re.match("stage\(.*\)\Z", pre_op_descr):
@@ -168,7 +182,7 @@ def parse_pre_op_descr(pre_op_descr, **kwargs):
         assert (stage.lmax == kwargs['lmax'])
         #TODO: Check if should be with no_lensing here ?
         return pre_op_multigrid(kwargs['opfilt'], stage.lmax, stage.nside,
-                                kwargs['s_cls'], kwargs['n_inv_filt'].degrade(stage.nside, stage.lmax, stage.lmax, set_deflection_to_zero=kwargs['no_lensing']),
+                                kwargs['s_cls'], _degrade(kwargs['n_inv_filt'], stage.nside, stage.lmax, kwargs['no_lensing']),
                                 stage.pre_ops, logger, stage.tr, stage.cache,
                                 stage.iter_max, stage.eps_min)
     else:
