@@ -50,7 +50,7 @@ def camb_set_files(name):
 # CAMB weights generalised: each field carries a factor, a cross XY is weighted by f_X f_Y / 2pi.
 # T, E, B, F (birefringence angle): sqrt(L(L+1));  P, W (lensing potential, curl): L(L+1).
 # -> TT, EE, FF: L(L+1)/2pi, PP, WW: [L(L+1)]^2/2pi, TP: [L(L+1)]^{3/2}/2pi (all as CAMB). Scale-invariant FF = A_CB.
-_FIELD_POWER = {'t': 0.5, 'e': 0.5, 'b': 0.5, 'f': 0.5, 'p': 1., 'w': 1.}
+_FIELD_POWER = {'t': 0.5, 'e': 0.5, 'b': 0.5, 'f': 0.5, 'p': 1., 'w': 1., 'r': 0.5}
 
 def camb_weight(key, L):
     """weight w(L) with D_L = w(L) C_L, for a two-letter key like 'ff', 'ww', 'fp'"""

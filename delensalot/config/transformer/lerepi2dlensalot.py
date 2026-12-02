@@ -24,8 +24,8 @@ from delensalot.core.job_handler import OBDBuilder, DataContainer, QEScheduler, 
 from delensalot.core.MAP import curvature, operator
 from delensalot.core.MAP.filter import Filter_3d as Filter
 from delensalot.core.MAP.handler import Likelihood, Minimizer
-from delensalot.core.MAP.gradient import Gradient, BirefringenceGradientSub, LensingGradientSub, GradSub
 from delensalot.core.noise_model import NoiseModel
+from delensalot.core.MAP.gradient import Gradient, BirefringenceGradientSub, LensingGradientSub, ScreeningGradientSub, GradSub
 
 from delensalot.config.config_helper import PLANCKLENS_keys, generate_plancklenskeys, filter_secondary_and_component
 from delensalot.config.metamodel import DEFAULT_NotAValue as DNaV
@@ -80,6 +80,23 @@ def _op_builder_bire(dl, libdir, extras):
         "perturbative": False,
     }
     return operator.Birefringence(desc)
+
+
+def _op_builder_screening(dl, libdir, extras):
+    """
+    Screening screening operator R_tau: local map-space modulation.
+    Conceptually this acts after lensing, like birefringence.
+    """
+    desc = {
+        "LM_max": dl.LM_max,
+        "component": dl.analysis_secondary["screening"]["component"],
+        "libdir": opj(libdir, "estimate/"),
+        "sht_tr": dl.sht_tr,
+        "lm_max": dl.lm_max_sky,
+        "data_key": dl.data_key,
+        "perturbative": False,
+    }
+    return operator.Screening(desc)
 
 
 def _grad_builder_lensing(dl, libdir, extras):
@@ -148,6 +165,34 @@ def _grad_builder_bire(dl, libdir, extras):
     return bire_grad, list(chh_dict.values())
 
 
+def _grad_builder_screening(dl, libdir, extras):
+    """
+    Screening gradient sees the full secondary chain, same as lensing/birefringence.
+    """
+    wfivf_filter = extras["wfivf_filter"]
+    data_container = extras["data_container"]
+    full_sec_operator = extras["sec_operator"]
+
+    CLfids_reio = dl.CLfids["screening"]
+    chh_dict = {comp: CLfids_reio[comp * 2][: dl.LM_max[0] + 1] for comp in dl.analysis_secondary["screening"]["component"]}
+
+    quad_desc = {
+        "wfivf_filter": wfivf_filter,
+        "data_container": data_container,
+        "libdir": libdir,
+        "LM_max": dl.LM_max,
+        "sht_tr": dl.sht_tr,
+        "component": dl.analysis_secondary["screening"]["component"],
+        "ID": "screening",
+        "sec_operator": full_sec_operator,
+        "chh": chh_dict,
+        "data_key": dl.data_key,
+    }
+
+    reio_grad = ScreeningGradientSub(quad_desc)
+    return reio_grad, list(chh_dict.values())
+
+
 class SecondaryRegistry:
     """Registry holding separate builders for operator and gradient-sub for each secondary."""
     _registry = {}
@@ -158,10 +203,14 @@ class SecondaryRegistry:
 
     @classmethod
     def build_op(cls, name, dl, libdir, extras=None):
+        if name not in cls._registry:
+            raise ValueError(f"No registered MAP operator builder for secondary '{name}'")
         return cls._registry[name]["op"](dl, libdir, extras or {})
 
     @classmethod
     def build_grad(cls, name, dl, libdir, extras=None):
+        if name not in cls._registry:
+            raise ValueError(f"No registered MAP gradient builder for secondary '{name}'")
         return cls._registry[name]["grad"](dl, libdir, extras or {})
 
 
@@ -217,18 +266,18 @@ def get_TEMP_dir(cf):
 
 def check_estimator_key(key):
     def generate_delensalotcombinations(allowed_strings):
-        characters = ['p', 'w', 'f']
+        characters = ['p', 'w', 'r', 'f']
         combinations = []
-        for r in range(1, 4):
-            for comb in itertools.combinations(characters, r):
+        for n in range(1, len(characters) + 1):
+            for comb in itertools.combinations(characters, n):
                 combinations.append(''.join(comb))
         combinations = sorted(set(combinations), key=lambda x: [characters.index(c) for c in x])
         result = []
         for s in allowed_strings:
             for prefix in combinations:
-                new_string = prefix + s[1:]
-                result.append(new_string)
+                result.append(prefix + s[1:])
         return result
+
     keys = generate_delensalotcombinations(PLANCKLENS_keys)
     if key not in keys:
         raise DelensalotError(f"Your input '{key}' is not a valid key. Please choose one of the following: {keys}")
@@ -476,16 +525,27 @@ class l2delensalotjob_Transformer(l2base_Transformer):
             }
 
             buff = generate_plancklenskeys(est_key_loc)
-            QE_searchs_desc = {sec: {
-                "estimator_key": buff[sec],
-                'CLfids': dl.CLfids[sec],
-                "CLfidsNoLmin": dl.CLfidsNoLmin[sec], # Note I need this solely to keep the low L in the meanfield
-                "subtract_meanfield": dl.subtract_QE_meanfield,
-                "QE_filterqest_desc": QE_filterqest_desc,
-                "ID": sec,
-                "libdir": opj(get_TEMP_dir(cf), 'QE', keystring),
-                "qmflm_fn": cf.qerec.qmflm_fns[sec] if cf.qerec.qmflm_fns is not None else None,
-            } for sec in dl.analysis_secondary.keys()}
+            qe_secs = [sec for sec in dl.seclist_sorted if sec in dl.analysis_secondary]
+            missing = [sec for sec in qe_secs if sec not in buff]
+            if missing:
+                raise DelensalotError(
+                    f"Estimator key {est_key_loc!r} did not generate Plancklens QE keys for {missing}. "
+                    f"It generated {buff}."
+                )
+            qmflm_fns = cf.qerec.qmflm_fns or {}
+            QE_searchs_desc = {
+                sec: {
+                    "estimator_key": buff[sec],
+                    "CLfids": dl.CLfids[sec],
+                    "CLfidsNoLmin": dl.CLfidsNoLmin[sec],
+                    "subtract_meanfield": dl.subtract_QE_meanfield,
+                    "QE_filterqest_desc": QE_filterqest_desc,
+                    "ID": sec,
+                    "libdir": opj(get_TEMP_dir(cf), "QE", keystring),
+                    "qmflm_fn": qmflm_fns.get(sec, None),
+                }
+                for sec in qe_secs
+            }
             
             QE_job_desc = {
                 "template_operator": None, # template_operator
@@ -523,6 +583,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
             add_op = operator.Add({})
 
             SecondaryRegistry.register("lensing", _op_builder_lensing, _grad_builder_lensing)
+            SecondaryRegistry.register("screening", _op_builder_screening, _grad_builder_screening)
             SecondaryRegistry.register("birefringence", _op_builder_bire, _grad_builder_bire)
 
             filter_ops = []

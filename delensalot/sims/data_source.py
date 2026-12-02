@@ -203,6 +203,7 @@ class Cls:
         self.all_secondaries_components = {
             'lensing': ['pp', 'ww'],
             'birefringence': ['ff'],
+            'screening': ['rr'],
         }
         sp = fiducial_spectra.load_spectra(fid_info)
         # NOTE same keys as before (tt ee bb te pp pt pe + secondary autos), so get_fidCMB / get_fidsec are unchanged
@@ -265,6 +266,7 @@ class Xpri:
         self.all_secondaries_components = {
             'lensing': ['p', 'w'],
             'birefringence': ['f'],
+            'screening': ['r'],
         }
 
         self.geominfo = geominfo
@@ -533,6 +535,10 @@ class Xsky:
             return operator_secondary.birefringence(opv)
         elif opk == 'lensing':
             return operator_secondary.lensing(opv)
+        elif opk == 'screening':
+            return operator_secondary.screening(opv)
+        else:
+            raise ValueError(f"Unknown secondary operator: {opk}")
 
 
     def get_sim_sky(self, idx, space, field, spin=2):
@@ -590,6 +596,12 @@ class Xsky:
                                 sec = np.array([alm_copy(s, None, *operator.LM_max) for s in sec], dtype=complex)
                                 operator.set_field(sec)
                                 pri = operator.act(pri, spin=2 if field == 'polarization' else 0)
+                        elif operator.ID == 'screening':
+                            sec = np.array([alm_copy(s, None, *operator.LM_max) for s in sec], dtype=complex)
+                            operator.set_field(sec)
+                            pri = operator.act(pri, spin=2 if field == 'polarization' else 0)
+                        else:
+                            raise ValueError(f"Unknown operator ID: {operator.ID}")
                     sky = pri
                     if field == 'polarization':
                         # NOTE the lensed alms live at the draw band; truncate to the sky band
