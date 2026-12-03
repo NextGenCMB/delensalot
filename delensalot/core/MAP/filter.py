@@ -1,4 +1,5 @@
 import logging
+
 log = logging.getLogger(__name__)
 from logdecorator import log_on_start, log_on_end
 
@@ -242,13 +243,22 @@ class Filter_3d:
         assert len(teblm) == 3, len(teblm)
         teblm = self.beam_operator.act(teblm, adjoint=False)
         teblm = self.sec_operator.act(teblm, adjoint=True, backwards=True, nobire=self.nobire, out_sht_mode=self.shtmode) # lm_sky -> lm_pri
+        
         nlm = teblm
+        lmax_ = len(self.cls_filt_bool[0]) - 1
+        iclsb = 1e20*np.ones_like(self.icls[:, 0, 0])   # B pinned (unlensed B = 0), consistent with preconditioner_op (Cbb_reg = 1e-20 as C_BB)
 
-        if 'ee' in self.cls_filt:
-            iclsb = 1e-20*np.ones_like(self.icls[:, 0, 0])
-            nlm[1] += almxfl(tebwflm[1], self.icls[:, 0, 0], len(self.cls_filt_bool[0])-1, False)
-            nlm[2] += almxfl(tebwflm[2], iclsb, len(self.cls_filt_bool[0])-1, False)
-            # almxfl(nlm[1], self.cls_filt['ee'] > 0, len(self.cls_filt_bool[0])-1, True)
+        if 'tt' in self.cls_filt and 'ee' in self.cls_filt:
+            # T+P: full 2x2 (T, E) inverse prior, icls[:, i, j] with i, j in (T, E)
+            nlm[0] += almxfl(tebwflm[0], self.icls[:, 0, 0], lmax_, False) + almxfl(tebwflm[1], self.icls[:, 0, 1], lmax_, False)
+            nlm[1] += almxfl(tebwflm[1], self.icls[:, 1, 1], lmax_, False) + almxfl(tebwflm[0], self.icls[:, 1, 0], lmax_, False)
+            nlm[2] += almxfl(tebwflm[2], iclsb, lmax_, False)
+        elif 'tt' in self.cls_filt:
+            nlm[0] += almxfl(tebwflm[0], self.icls[:, 0, 0], lmax_, False)
+        elif 'ee' in self.cls_filt:
+            nlm[1] += almxfl(tebwflm[1], self.icls[:, 0, 0], lmax_, False)
+            nlm[2] += almxfl(tebwflm[2], iclsb, lmax_, False)
+            # almxfl(nlm[1], self.cls_filt['ee'] > 0, lmax_, True)
         # return proj_E(nlm)
         return nlm
 
