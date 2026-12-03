@@ -246,7 +246,7 @@ class Filter_3d:
         
         nlm = teblm
         lmax_ = len(self.cls_filt_bool[0]) - 1
-        iclsb = 1e20*np.ones_like(self.icls[:, 0, 0])   # B floating: (near-)zero inverse prior
+        iclsb = 1e20*np.ones_like(self.icls[:, 0, 0])   # B pinned (unlensed B = 0), consistent with preconditioner_op (Cbb_reg = 1e-20 as C_BB)
 
         if 'tt' in self.cls_filt and 'ee' in self.cls_filt:
             # T+P: full 2x2 (T, E) inverse prior, icls[:, i, j] with i, j in (T, E)
