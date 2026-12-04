@@ -5,10 +5,6 @@ classes, without a configuration file: the quadratic estimator (QE) comes from p
 the MAP iterations from `delensalot.core.iterator.cs_iterator` with a `delensalot.core.opfilt.MAP_opfilt_*`
 Wiener filter. Everything is set up in one Python file, which you can copy and adapt.
 
-| File | Sky | Data | Filter | Status |
-| --- | --- | --- | --- | --- |
-| `cmbs4wide_idealized.py` | full sky | polarization, homogeneous noise | `MAP_opfilt_iso_p` (harmonic space) | runs |
-| masked sky with noise maps and OBD | | | | in preparation |
 
 ## cmbs4wide_idealized.py
 
