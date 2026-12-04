@@ -22,7 +22,7 @@ plus white noise. They are generated on the fly and cached, so nothing needs to 
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
-| `SCRATCH` | Root of all outputs; results go to `$SCRATCH/delensalotrecs/cmbs4_idealized[_test]/` | required |
+| `SCRATCH` | Root of all outputs; results go to `$SCRATCH/delensalotrecs/cmbs4_idealized/` | required |
 | `OMP_NUM_THREADS` | Threads for spherical-harmonic transforms and lensing | 8 |
 
 ### Run
