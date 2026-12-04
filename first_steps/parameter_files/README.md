@@ -1,4 +1,4 @@
-# Parameter files (iterator route)
+# Parameter files
 
 Scripts that run iterative (MAP) lensing reconstruction directly with delensalot's iterator
 classes, without a configuration file: the quadratic estimator (QE) comes from plancklens,
@@ -28,7 +28,6 @@ plus white noise. They are generated on the fly and cached, so nothing needs to 
 | --- | --- | --- |
 | `SCRATCH` | Root of all outputs; results go to `$SCRATCH/delensalotrecs/cmbs4_idealized[_test]/` | required |
 | `OMP_NUM_THREADS` | Threads for spherical-harmonic transforms and lensing | 8 |
-| `DELENSALOT_PARFILE_TEST` | `1` = small test configuration (nside 512, CMB ℓ ≤ 1000, L ≤ 1500) | `0` |
 
 ### Run
 
@@ -36,7 +35,6 @@ Quick test (a few minutes on a laptop):
 
 ```bash
 export SCRATCH=$HOME/scratch
-export DELENSALOT_PARFILE_TEST=1
 python3 cmbs4wide_idealized.py -k p_p -itmax 2 -imin 0 -imax 0
 ```
 
