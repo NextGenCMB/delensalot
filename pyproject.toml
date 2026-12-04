@@ -11,6 +11,7 @@ license = { text = "MIT" }
 authors = [
     { name = "Julien Carron",      email = "to.jcarron@gmail.com" },
     { name = "Sebastian Belkner",  email = "to.sebastianbelkner@gmail.com" },
+    { name = "Louis Legrand",  email = "to.llegrand@cbpf.br" },
 ]
 requires-python = ">=3.9"
 dependencies = [
@@ -22,10 +23,18 @@ dependencies = [
     "logdecorator",
     "psutil",
     "attrs>=23.1.0",
+    "lenspyx",
+    "plancklens",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest"]
+# N0/N1 bias tools (delensalot.biases, delensalot.utility.cpp_sims): pip install "delensalot[biases]"
+biases = [
+    "camb",
+    "lensitbiases @ git+https://github.com/NextGenCMB/lensitbiases.git",
+    "matplotlib",
+]
 
 [project.urls]
 Homepage    = "https://github.com/NextGenCMB/delensalot"
@@ -37,4 +46,5 @@ where = ["."]
 include = ["delensalot*"]
 
 [tool.setuptools.package-data]
+"delensalot.data" = ["*.txt"]
 "delensalot.data.cls" = ["*.dat", "*.ini"]

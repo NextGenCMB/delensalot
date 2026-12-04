@@ -13,7 +13,6 @@ import healpy as hp
 import matplotlib.colors as mcolors
 from matplotlib.colors import ListedColormap
 
-import delensalot
 from delensalot.config.config_helper import data_functions as df
 
 
@@ -171,7 +170,10 @@ def get_rotlonlat_mollview(area = 'SPDP'):
 
 
 def get_planck_cmap():
-    cmap = ListedColormap(np.loadtxt(opj(os.path.dirname(delensalot.__file__), "delensalot/data/Planck_Parchment_RGB.txt")/255.))
+    # delensalot/data, found from this file: delensalot.__file__ is None when delensalot is imported as a
+    # namespace package, e.g. from a directory holding the repository folder
+    fn = opj(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'data', 'Planck_Parchment_RGB.txt')
+    cmap = ListedColormap(np.loadtxt(fn) / 255.)
     cmap.set_bad("gray") # color of missing pixels
     cmap.set_under("white") # color of background, necessary if you want to use
     # this colormap directly with hp.mollview(m, cmap=colombi1_cmap)

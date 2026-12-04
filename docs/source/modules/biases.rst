@@ -5,7 +5,7 @@
 .. module reference
 
 
-.. .. automodule:: delensalot.biases.n0n1_iterative
+.. .. automodule:: delensalot.biases.iterative_biases
 ..    :members:
 ..    :undoc-members:
 
