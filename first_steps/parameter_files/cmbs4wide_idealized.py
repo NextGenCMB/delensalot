@@ -9,13 +9,8 @@
 
     Usage:
         python3 cmbs4wide_idealized.py -k p_p -itmax 5 -imin 0 -imax 0
-
-    Set DELENSALOT_PARFILE_TEST=1 for a small, fast configuration (nside 512, lmax ~1000), e.g. for testing.
-
-FIXME's :
-    plancklens independent QEs ?
-    mf_resp for EB-like ?
 """
+
 import os
 from os.path import join as opj
 import numpy as np
@@ -38,24 +33,17 @@ from delensalot.utils import cli
 from delensalot.utility.utils_hp import gauss_beam, almxfl, alm_copy
 from delensalot.core.opfilt.MAP_opfilt_iso_p import alm_filter_nlev_wl
 
-TEST = bool(int(os.environ.get('DELENSALOT_PARFILE_TEST', '0')))  # small configuration for quick tests
 
-suffix = 'cmbs4_idealized' + ('_test' if TEST else '')  # descriptor to distinguish this parfile from others...
+suffix = 'cmbs4_idealized'  # descriptor to distinguish this parfile from others...
 TEMP = opj(os.environ['SCRATCH'], 'delensalotrecs', suffix)
 
 beam, nlev_t, nlev_p = (1., 1., np.sqrt(2.))
-if not TEST:
-    nside = 2048
-    lmax_ivf, mmax_ivf = (3000, 3000)  # CMB multipoles used in the reconstruction
-    lmax_qlm, mmax_qlm = (4000, 4000)  # Lensing map is reconstructed down to this lmax and mmax
-    lmax_unl, mmax_unl = (4000, 4000)  # Delensed CMB is reconstructed down to this lmax and mmax
-    lmax_sims, dlmax_sims, nside_lens = (4096, 1024, 4096)  # lensed sims: lmax, extra unlensed band, lensing resolution
-else:
-    nside = 512
-    lmax_ivf, mmax_ivf = (1000, 1000)
-    lmax_qlm, mmax_qlm = (1500, 1500)
-    lmax_unl, mmax_unl = (1500, 1500)
-    lmax_sims, dlmax_sims, nside_lens = (1500, 512, 1024)
+nside = 2048
+lmax_ivf, mmax_ivf = (3000, 3000)  # CMB multipoles used in the reconstruction
+lmax_qlm, mmax_qlm = (4000, 4000)  # Lensing map is reconstructed down to this lmax and mmax
+lmax_unl, mmax_unl = (4000, 4000)  # Delensed CMB is reconstructed down to this lmax and mmax
+lmax_sims, dlmax_sims, nside_lens = (4096, 1024, 4096)  # lensed sims: lmax, extra unlensed band, lensing resolution
+
 
 lmin_tlm, lmin_elm, lmin_blm = (30, 30, 30)  # The fiducial transfer functions are set to zero below these lmins
 # for delensing useful to cut much more B. It can also help since the cg inversion does not have to reconstruct those.
