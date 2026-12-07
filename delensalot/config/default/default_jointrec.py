@@ -36,7 +36,7 @@ DL_DEFAULT = {
         'geominfo': ('healpix', {'nside': 2048}),
         'fid_info': {
             'camb': 'FFP10_wdipole',
-            'lensing': {'ww': 'curl_postborn_FFP10.dat'},
+            'lensing': {'ww': 'curl_postborn_FFP10_wdipole.dat'},
             'birefringence': {'ff': 'birefringence_scaleinv_ACB1e-07.dat'},
         },
         "CMB_info": {

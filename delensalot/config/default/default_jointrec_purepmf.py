@@ -22,7 +22,7 @@ DL_DEFAULT = {
         'maps': DNaV,
         'fid_info': {
             'camb': 'FFP10_wdipole',
-            'lensing': {'ww': 'curl_postborn_FFP10.dat'},
+            'lensing': {'ww': 'curl_postborn_FFP10_wdipole.dat'},
             'birefringence': {'ff': 'pmf_faraday_legacy.dat'},
         },
         "CMB_info": {

@@ -126,6 +126,7 @@ def load_spectra(spec):
                 path = fn if os.path.isabs(fn) else opj(SPECTRA_DIR, 'secondaries', fn)
                 meta, cols = read_addon(path)
                 assert meta['secondary'] == secondary, f"{fn} declares secondary '{meta['secondary']}', config uses it as '{secondary}'"
+                assert meta.get('cosmology', camb) == camb, f"{fn} was computed for cosmology '{meta['cosmology']}', fid_info uses CAMB set '{camb}'"
                 assert key in cols, f"{fn} has no column '{key}' (has {list(cols)})"
                 if len(fns) > 1:   # NOTE independent sources of the same field add in power; only the requested column
                     if i == 0:
