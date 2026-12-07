@@ -1,0 +1,9 @@
+# secondary: birefringence
+# kind: value
+# model: isotropic rotation angle (fixed value, the same in every simulation; not a variance)
+# unit: rad
+# usage: beta(n) = alpha0 + delta_beta(n): added to the simulated birefringence alm as beta_00 += sqrt(4 pi) alpha0 (healpy alm normalisation)
+# convention: raw value at L = 0, not a spectrum (CAMB weights vanish at L = 0)
+# source: delensalot/scripts/fiducial_spectra/make_alpha0.py --deg 0.3
+# L ALPHA0
+0 5.2359877560e-03

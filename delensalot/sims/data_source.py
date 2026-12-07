@@ -212,6 +212,7 @@ class Cls:
                 assert k not in self.Cl_dict or sec == 'lensing' and k in ('pp', 'pt', 'pe'), f"spectrum key '{k}' defined by two secondaries"
                 self.Cl_dict[k] = cl
         self.files = sp['files']   # NOTE {relpath: sha8}, recorded in the sky data.info
+        self.values = sp['values']
         self.Cl_dict_len = sp['len']
         self.fid_info = fid_info
         self.seccomp = seccomp
@@ -415,7 +416,9 @@ class Xpri:
                 Clpf = Clpf * self.sec_info[secondary].get('cl_modifier_factor', 1.0)
                 Clp = self.clsecsf2clsecp(secondary, Clpf)
                 sec = self.clp2seclm(secondary, component, Clp, idx)
-                ## NOTE secondaries are always stored "raw". Modification happens post-loading and post-generation. 
+                if secondary == 'birefringence' and component == 'f':   # NOTE isotropic angle alpha0: a fixed monopole, the same in every sim
+                    sec[0] += np.sqrt(4 * np.pi) * self.cls_lib.values.get('birefringence', {}).get('alpha0', 0.)
+                ## NOTE secondaries are always stored "raw". Modification happens post-loading and post-generation.
                 # sec = self.sec_info[secondary]['modifier'](sec)
                 if space == 'map':
                     sec = self.geom_lib.alm2map(sec, lmax=self.sec_info[secondary]['LM_max'][0], mmax=self.sec_info[secondary]['LM_max'][1], nthreads=4)

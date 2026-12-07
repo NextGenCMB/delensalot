@@ -6,7 +6,9 @@ data/cls/sets/<name>.set      one CAMB run: which file plays which role (paths r
     len  = ..._lensedCls.dat           tt ee bb te
     grad = ..._gradlensedCls.dat       tt ee bb te   (optional)
   derived set: 'base = <name>' plus only the roles it replaces.
-data/cls/secondaries/<file>   one physical quantity per file, raw C_L from L = 0, columns named in the header.
+data/cls/secondaries/<file>   add-on files, one physical quantity per file. Two kinds:
+    spectrum (default)          a power spectrum C_L, CAMB convention, L from 1       -> returned in 'sec'
+    value ('# kind: value')     a fixed number at L = 0, e.g. alpha0 in rad            -> returned in 'values'
 """
 import os
 from os.path import join as opj
@@ -76,6 +78,9 @@ def read_addon(fn):
     assert 'secondary' in meta, f"{fn}: header needs '# secondary: <name>'"
     data = np.atleast_2d(np.loadtxt(fn))
     ell = data[:, 0].astype(int)
+    if meta.get('kind') == 'value':   # NOTE fixed numbers at L = 0 (e.g. alpha0), returned raw as floats, not spectra
+        assert ell.tolist() == [0], f"{fn}: a value file has exactly one row, L = 0"
+        return meta, {c: float(data[0, i + 1]) for i, c in enumerate(cols)}
     assert ell[0] >= 1 and np.all(np.diff(ell) == 1), f"{fn}: L must be contiguous and start at 1 or 2 (CAMB convention)"
     out = {}
     for i, c in enumerate(cols):
@@ -96,6 +101,13 @@ def write_addon(fn, secondary, cols, source, Lmin=1, **meta):
                      f'source: {source}', 'L ' + ' '.join(k.upper() for k in cols)])
     np.savetxt(fn, np.column_stack(data), fmt=['%d'] + ['%.10e'] * len(cols), header=hdr, comments='# ')
 
+def write_value(fn, secondary, values, source, **meta):
+    """write a value file: fixed numbers at L = 0 (e.g. alpha0 in rad), not a spectrum; read back raw by read_addon"""
+    hdr = '\n'.join([f'secondary: {secondary}', 'kind: value', *[f'{k}: {v}' for k, v in meta.items()],
+                     'convention: raw value at L = 0, not a spectrum (CAMB weights vanish at L = 0)',
+                     f'source: {source}', 'L ' + ' '.join(k.upper() for k in values)])
+    np.savetxt(fn, np.array([[0, *values.values()]]), fmt=['%d'] + ['%.10e'] * len(values), header=hdr, comments='# ')
+
 
 def spectra_tag(fid_info):
     """readable name of a fid_info for directory names: <camb set>+<add-on stem>+... in config order"""
@@ -107,13 +119,14 @@ def spectra_tag(fid_info):
 # ---------- the one loader ----------
 def load_spectra(spec):
     """spec = {'camb': <set>, <secondary>: {<comp*2>: <add-on file>}, ...}
+    
 
-    Returns {'unl': {...}, 'len': {...}, ['grad': {...}], 'sec': {secondary: {comp*2: C_L}}, 'files': {relpath: sha8}}.
+    Returns {'unl': {...}, 'len': {...}, ['grad': {...}], 'sec': {secondary: {comp*2: C_L}}, 'files': {relpath: sha8}}, 'values': {secondary: {key: float}}
     pp (and pt, pe) come from the CAMB set as lensing; every other secondary spectrum from an add-on file.
     Hard error on a key defined twice; crosses only if a file provides them."""
     spec = dict(spec)
     camb = spec.pop('camb')
-    out, files = {}, {}
+    out, files, values = {}, {}, {}
     for role, fn in camb_set_files(camb).items():
         out[role] = camb_clfile(fn)
         files[os.path.relpath(fn, SPECTRA_DIR)] = naming.content_hash(fn)
@@ -128,7 +141,11 @@ def load_spectra(spec):
                 assert meta['secondary'] == secondary, f"{fn} declares secondary '{meta['secondary']}', config uses it as '{secondary}'"
                 assert meta.get('cosmology', camb) == camb, f"{fn} was computed for cosmology '{meta['cosmology']}', fid_info uses CAMB set '{camb}'"
                 assert key in cols, f"{fn} has no column '{key}' (has {list(cols)})"
-                if len(fns) > 1:   # NOTE independent sources of the same field add in power; only the requested column
+                if meta.get('kind') == 'value':   # NOTE a fixed number (e.g. alpha0): goes to 'values', never mixed into the spectra
+                    assert len(fns) == 1, f"{secondary}.{key}: a value cannot be summed"
+                    assert key not in values.get(secondary, {}), f"{secondary}.{key} defined twice ({fn})"
+                    values.setdefault(secondary, {})[key] = cols[key]
+                elif len(fns) > 1:   # NOTE independent sources of the same field add in power; only the requested column
                     if i == 0:
                         assert key not in d, f"{secondary}.{key} defined twice ({fn})"
                         d[key] = np.zeros(0)
@@ -139,7 +156,7 @@ def load_spectra(spec):
                         assert c not in d, f"{secondary}.{c} defined twice ({fn})"
                         d[c] = cl
                 files[os.path.relpath(path, SPECTRA_DIR)] = naming.content_hash(path)
-    out['sec'], out['files'] = sec, files
+    out['sec'], out['files'], out['values'] = sec, files, values
     return out
 
 def cut_CLfids(sec_cls, analysis_secondary, Lmin):

@@ -107,6 +107,7 @@ class DataContainer:
                     'libdir_suffix': ds.libdir_suffix,
                     'operator_order': ds.operator_order,
                     'spectra': ds.cls_lib.files,          # NOTE every spectrum file with its content hash -> spectra.<relpath> = <sha8>
+                    **{f'{s}.{k}': v for s, d in ds.cls_lib.values.items() for k, v in d.items()},   # NOTE e.g. birefringence.alpha0 = <rad>
                     'lm_max_draw': ds.sky_lib.CMB_info['lm_max'],
                     'lm_max_sky': ds.sky_lib.lm_max_sky,
                     'fixed_secondary_seed': ds.fixed_secondary_seed,
