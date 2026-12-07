@@ -65,6 +65,9 @@ def _op_builder_lensing(dl, libdir, extras):
     }
     return operator.Lensing(desc)
 
+def _bire_before_lensing(dl):
+    order = list(dl.seclist_sorted)
+    return 'lensing' in order and order.index('birefringence') < order.index('lensing')
 
 def _op_builder_bire(dl, libdir, extras):
     """
@@ -76,7 +79,7 @@ def _op_builder_bire(dl, libdir, extras):
         "component": dl.analysis_secondary["birefringence"]["component"],
         "libdir": opj(libdir, "estimate/"),
         "sht_tr": dl.sht_tr,
-        "lm_max": dl.lm_max_sky,   # IMPORTANT: match sky band used in filtering legs
+        "lm_max": dl.lm_max_pri if _bire_before_lensing(dl) else dl.lm_max_sky,   # IMPORTANT: match sky band used in filtering legs
         "perturbative": False,
     }
     return operator.Birefringence(desc)

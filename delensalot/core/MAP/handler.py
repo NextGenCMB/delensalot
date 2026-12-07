@@ -517,8 +517,10 @@ class Likelihood:
                 return L >= 2
             return np.ones_like(L, dtype=bool)
 
-        for i, (_, comp_i) in enumerate(labels):
-            keep = _unphysical_Lmask(comp_i, L)
+        for i, (si, comp_i) in enumerate(labels):
+            C_field = np.zeros(lmax + 1)
+            C_field[:min(lmax + 1, len(QE_searchs[si].chh[comp_i]))] = QE_searchs[si].chh[comp_i][:lmax + 1]
+            keep = _unphysical_Lmask(comp_i, L) & (C_field > 0)   # as the iterator: no update where the prior is zero (L < Lmin)
             kill = ~keep
             if np.any(kill):
                 H0[i, :, kill] = 0.0

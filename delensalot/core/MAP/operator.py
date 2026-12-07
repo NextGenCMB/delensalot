@@ -130,6 +130,9 @@ class Secondary:
     @log_on_end(logging.DEBUG, "secondary done", logger=log)
     def act(self, obj, spin=None, adjoint=False, backwards=False, out_sht_mode=None, secondary=None, nomagn=None, out='alm', order='normal', nobire=False):
         """Apply the secondaries in sequence, tracking the object's space.
+
+        Map hand-off between lensing and birefringence, symmetric in both directions:
+        forward, lensing hands a map to a following birefringence; adjoint, birefringence hands a map back to lensing.
         """
         assert order in ['normal', 'reversed'], \
             "order must be 'normal' or 'reversed'. Reversed is used for e.g. template generation"
@@ -145,21 +148,21 @@ class Secondary:
             nxt = active[idx + 1] if not last else None
 
             if isinstance(operator, Lensing):
-                assert space == 'alm', "lensing needs alms in"
-                # Lensing.act's adjoint branch ignores `out` and always returns
-                # alms, so only negotiate map output on the forward path
+                assert space == 'alm' or adjoint, "lensing needs alms in on the forward path"
+                # map output only on the forward path; the adjoint always returns alms (in the unlensed band)
                 if adjoint:
                     to_map = False
                 else:
                     to_map = (out == 'map') if last else isinstance(nxt, Birefringence)
-                obj = operator.act(obj, spin=2 if spin is None else spin, adjoint=adjoint, backwards=adjoint, out_sht_mode=out_sht_mode, nomagn=nomagn, out='map' if to_map else 'alm')
+                obj = operator.act(obj, spin=2 if spin is None else spin, adjoint=adjoint, backwards=adjoint, out_sht_mode=out_sht_mode, nomagn=nomagn, out='map' if to_map else 'alm', space_in=space)
                 space = 'map' if to_map else 'alm'
             else:
-                space_out = out if last else 'alm'
+                # mirror the forward map hand-off (lensing -> birefringence) on the adjoint path: birefringence -> lensing as a map
+                handoff = adjoint and isinstance(operator, Birefringence) and isinstance(nxt, Lensing)
+                space_out = out if last else ('map' if handoff else 'alm')
                 obj = operator.act(obj, adjoint=adjoint, backwards=adjoint, out_sht_mode=out_sht_mode, space_in=space, space_out=space_out)
                 space = space_out
         return obj
-
 
     def set_field(self, field):
         for operator in self.operators:
@@ -201,7 +204,10 @@ class Lensing(Operator):
 
     @log_on_start(logging.DEBUG, "lensing", logger=log)
     # @log_on_end(logging.DEBUG, "lensing done", logger=log)
-    def act(self, obj, spin=None, adjoint=False, backwards=False, out_sht_mode=None, nomagn=None, out='alm'):        
+    def act(self, obj, spin=None, adjoint=False, backwards=False, out_sht_mode=None, nomagn=None, out='alm', space_in='alm'):
+        # bands: lm_max_in = unlensed band, lm_max_out = data band. Forward in -> out, adjoint out -> in.
+        if adjoint and backwards and space_in == 'map' and not self.perturbative:
+            return self._adjoint_from_map(obj, out_sht_mode or 'STANDARD')
         lmax = Alm.getlmax(np.max([len(o) for o in obj]), None)
         if self.perturbative: # Applies perturbative remapping
             get_alm = lambda a: obj[1] if a == 'e' else np.zeros_like(obj[1])
@@ -221,11 +227,11 @@ class Lensing(Operator):
         else:
             out_sht_mode = out_sht_mode or 'STANDARD'
             # out_sht_mode = out_sht_mode or 'GRAD_ONLY'
-            if adjoint and backwards:
-                tlm = np.atleast_2d(self.ffi.lensgclm(obj[0], self.lm_max_in[1], 0, *self.lm_max_out, backwards=backwards, out_sht_mode='STANDARD')) if self.data_key in ['tt', 'tp'] else np.zeros(shape=(Alm.getsize(*self.lm_max_out)),dtype=complex)
+            if adjoint and backwards:   # data band in, unlensed band out
+                tlm = np.atleast_2d(self.ffi.lensgclm(obj[0], self.lm_max_out[1], 0, *self.lm_max_in, backwards=backwards, out_sht_mode='STANDARD')) if self.data_key in ['tt', 'tp'] else np.zeros(shape=(Alm.getsize(*self.lm_max_in)),dtype=complex)
                 nomagn = nomagn or False
                 shaptefirstdim = 1 if out_sht_mode == 'GRAD_ONLY' else 2
-                eblm = np.atleast_2d(self.ffi.lensgclm(np.atleast_2d(obj[1:]), self.lm_max_in[1], 2, *self.lm_max_out, backwards=backwards, out_sht_mode=out_sht_mode, nomagn=nomagn)) if self.data_key in ['p', 'ee', 'eb', 'bb', 'tp'] else np.zeros(shape=(shaptefirstdim, Alm.getsize(*self.lm_max_out)),dtype=complex)
+                eblm = np.atleast_2d(self.ffi.lensgclm(np.atleast_2d(obj[1:]), self.lm_max_out[1], 2, *self.lm_max_in, backwards=backwards, out_sht_mode=out_sht_mode, nomagn=nomagn)) if self.data_key in ['p', 'ee', 'eb', 'bb', 'tp'] else np.zeros(shape=(shaptefirstdim, Alm.getsize(*self.lm_max_in)),dtype=complex)
                 return np.array([tlm.squeeze(), *eblm, np.zeros_like(tlm.squeeze())]) if out_sht_mode == 'GRAD_ONLY' else np.array([tlm.squeeze(), *eblm])
             else:
                 if out == 'map':
@@ -243,6 +249,29 @@ class Lensing(Operator):
                         eblm = self.ffi.lensgclm(np.atleast_2d(obj[1:]), self.lm_max_out[1], 2, *self.lm_max_in, out_sht_mode=out_sht_mode)  if self.data_key in ['p', 'ee', 'eb', 'bb', 'tp'] else np.zeros(shape=(2,Alm.getsize(*self.lm_max_in)),dtype=complex)
                         return np.array([tlm, *eblm])
 
+    def _adjoint_from_map(self, obj, out_sht_mode):
+        """Adjoint of the forward map path [gclm2lenmap, then a map-space operator, then adjoint_synthesis]:
+        quadrature-weighted points, inverse polarization rotation, lenmap2gclm. Same steps as lensgclm(backwards=True)
+        after its synthesis. Input: (T,) Q, U maps on self.ffi.geom; output: T, E, B alms in the unlensed band."""
+        geom = self.ffi.geom
+        obj = np.atleast_2d(obj)
+        def weighted(m):
+            m = np.array(m, dtype=float, copy=True)
+            for of, w, nph in zip(geom.ofs, geom.weight, geom.nph):
+                m[..., of:of + nph] *= w
+            return m
+        if self.data_key in ['p', 'ee', 'eb', 'bb', 'tp']:
+            pointsc = (np.asarray(obj[-2], dtype=float) + 1j * np.asarray(obj[-1], dtype=float))
+            pointsc *= np.exp(-2j * self.ffi._get_gamma())          # inverse polarization rotation, as lensgclm(backwards=True)
+            points = weighted(np.array([pointsc.real, pointsc.imag]))
+            eblm = np.atleast_2d(self.ffi.lenmap2gclm(points, 2, *self.lm_max_in, sht_mode=out_sht_mode))
+        else:
+            eblm = np.zeros((1 if out_sht_mode == 'GRAD_ONLY' else 2, Alm.getsize(*self.lm_max_in)), dtype=complex)
+        if self.data_key in ['tt', 'tp'] and obj.shape[0] == 3:
+            tlm = np.atleast_1d(self.ffi.lenmap2gclm(weighted(obj[0]), 0, *self.lm_max_in))
+        else:
+            tlm = np.zeros(Alm.getsize(*self.lm_max_in), dtype=complex)
+        return np.array([tlm, *eblm, np.zeros_like(tlm)]) if out_sht_mode == 'GRAD_ONLY' else np.array([tlm, *eblm])
 
     def set_field(self, fieldlm):
         if isinstance(fieldlm, list):

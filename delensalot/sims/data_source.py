@@ -1097,7 +1097,7 @@ class DataSource:
     def purgecache_all(self):
         libs = ['obs_lib', 'noise_lib', 'sky_lib', 'pri_lib']
         for lib in libs:
-            if lib in self.__dict__:
+            if hasattr(self.__dict__.get(lib), 'cacher'):   # libs not built for this flavour hold the DNaV placeholder
                 if len(list(self.__dict__[lib].cacher._cache.keys())) > 0:
                     print(f'DataSource: purging lib {lib} cachers to release memory: {list(self.__dict__[lib].cacher._cache.keys())}')
                     for key in np.copy(list(self.__dict__[lib].cacher._cache.keys())):
@@ -1106,7 +1106,7 @@ class DataSource:
     def purgecache(self):
         libs = ['obs_lib', 'noise_lib', 'sky_lib', 'pri_lib'] #  'pri_lib'
         for lib in libs:
-            if lib in self.__dict__:
+            if hasattr(self.__dict__.get(lib), 'cacher'):   # libs not built for this flavour hold the DNaV placeholder
                 if len(list(self.__dict__[lib].cacher._cache.keys())) > 0:
                     log.info(f'DataSource: purging lib {lib} cachers to release memory: {list(self.__dict__[lib].cacher._cache.keys())}')
                     for key in np.copy(list(self.__dict__[lib].cacher._cache.keys())):

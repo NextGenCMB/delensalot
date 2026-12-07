@@ -256,6 +256,16 @@ def dls2cls(dls):
         cls[k] = dls[:, i] * refac
     return cls
 
+def dls2cls_grad(dls):
+    """Maps CAMB output from get_lensed_gradient_cls to cls dict
+
+    CAMB columns are T∇T, E∇E, B∇B, PP⊥, T∇E, TP⊥, (∇T)², ∇T∇T (in l(l+1)/2π units).
+    Returns the gradient spectra T∇T, E∇E, B∇B, T∇E as 'tt', 'ee', 'bb', 'te'.
+    """
+    assert dls.shape[1] == 8
+    lmax = dls.shape[0] - 1
+    refac = 2. * np.pi * cli( np.arange(lmax + 1) * np.arange(1, lmax + 2, dtype=float))
+    return {k: dls[:, i] * refac for i, k in [(0, 'tt'), (1, 'ee'), (2, 'bb'), (4, 'te')]}
 
 def load_file(fn, lmax=None, ifield=0):
     if fn.endswith('.npy'):
