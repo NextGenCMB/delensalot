@@ -111,10 +111,6 @@ Example output:
 ====================================================================================
 ```
 
-What a failure looks like: before the lensing adjoint took its input from a map when birefringence follows lensing,
-the two "lens, then rotate" lines read 3e-5 (one band) and 2e-3 (two bands). Nothing crashed; the Wiener filter was
-just slightly non-symmetric.
-
 ## `test_integration_mwe.py`
 
 The full config route on a small full-sky simulation: 10 µK′, 5′ beam, data band ℓ ≤ 1000, unlensed band ℓ ≤ 1500,
