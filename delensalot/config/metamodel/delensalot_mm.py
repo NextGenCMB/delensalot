@@ -71,6 +71,7 @@ class DELENSALOT_Analysis(DELENSALOT_Concept):
         mask (list[str]):                   TBD
         lmin_teb (int):                     minimum `\ell` and m of the data which the reconstruction uses, and is set to zero below via the transfer function
         fid_info (dict):                    fiducial spectra the reconstruction assumes, same form as DELENSALOT_DataSource.fid_info; None = the sim truth (data_source.fid_info)
+        alpha0_prior (dict):                prior on the isotropic birefringence angle (only used if Lmin['f'] = 0): {'type': 'flat'} (default) or {'type': 'gaussian', 'mean_deg': .., 'sigma_deg': ..}
         cpp (str):                          path to the power spectrum of the prior for the iterative reconstruction
         beam (float):                       The beam used in the filters
     """
@@ -85,11 +86,13 @@ class DELENSALOT_Analysis(DELENSALOT_Concept):
     Lmin =                  attr.field(default=DEFAULT_NotAValue)
     lmin_teb =              attr.field(default=DEFAULT_NotAValue)
     fid_info =              attr.field(default=None)
+    alpha0_prior =          attr.field(default=None)
     beam_FWHM =             attr.field(default=DEFAULT_NotAValue)
     transfer_has_pixwindow =attr.field(default=DEFAULT_NotAValue)
     CLfids =                attr.field(default=DEFAULT_NotAValue)
     secondary =             attr.field(default=DEFAULT_NotAValue)
     operator_order =        attr.field(default=DEFAULT_NotAValue)
+    
 
 
 @attr.s

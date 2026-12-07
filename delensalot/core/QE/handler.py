@@ -26,8 +26,10 @@ complist_lensing_template_idx = {val: i for i, val in enumerate(complist_lensing
 complist_birefringence_template = ['f']
 
 class Base:
-    def __init__(self, CLfids, CLfidsNoLmin, estimator_key, QE_filterqest_desc, ID='generic', libdir=None, idxs_mf=[], subtract_meanfield=True, init_filterqest=False, qmflm_fn=None):
+    def __init__(self, CLfids, CLfidsNoLmin, estimator_key, QE_filterqest_desc, Lmin, prior_mean00=None, ID='generic', libdir=None, idxs_mf=[], subtract_meanfield=True, init_filterqest=False, qmflm_fn=None):
         self.estimator_key = estimator_key
+        self.Lmin = Lmin   # NOTE {comp: Lmin}: which L are reconstructed, independent of the prior (C_L = 0 at L >= Lmin means a flat prior)
+        self.prior_mean00 = prior_mean00 or {}   # NOTE {comp: prior mean of the (0,0) alm}, e.g. sqrt(4 pi) alpha0 for 'f'
         self.CLfids = CLfids
         self.CLfidsNoLmin = CLfidsNoLmin
         self.idxs_mf = idxs_mf
@@ -62,6 +64,9 @@ class Base:
 
         self.comp2idx = {comp: idx for idx, comp in enumerate(self.secondary.component)}
 
+    def active(self, component, n):
+        """bool mask over L = 0..n-1: reconstructed multipoles of this component (L >= Lmin)"""
+        return np.arange(n) >= self.Lmin[component]
 
     def init_filterqest(self):
         self.qlms = self.fq._init_filterqest()
@@ -93,11 +98,16 @@ class Base:
                 mf_qlm = self.get_qmflm(idx, self.idxs_mf, component=component)
                 qlm -= mf_qlm
             R = self.get_response_len(component)
-            WF = self.secondary.CLfids[component*2][:Lmax+1] * cli(self.secondary.CLfids[component*2][:Lmax+1] + cli(R))  # Isotropic Wiener-filter (here assuming for simplicity N0 ~ 1/R)
+            C = self.secondary.CLfids[component*2][:Lmax+1]
+            flat = self.active(component, Lmax + 1) & (C == 0)   # NOTE reconstructed without prior (e.g. alpha0, flat): no Wiener shrinkage
+            WF = np.where(flat, 1., C * cli(C + cli(R)))  # Isotropic Wiener-filter (here assuming for simplicity N0 ~ 1/R)
+            m00 = self.prior_mean00.get(component, 0.)
             klm = alm_copy(qlm, None, Lmax, Lmax)
             almxfl(klm, cli(R), Lmax, True) # Normalized QE
+            klm[0] -= m00                   # NOTE Gaussian prior with a mean: Wiener-filter around the mean
             almxfl(klm, WF, Lmax, True) # Wiener-filter QE
-            almxfl(klm, self.secondary.CLfids[component*2][:Lmax+1] > 0, Lmax, True)
+            klm[0] += m00
+            almxfl(klm, self.active(component, Lmax + 1), Lmax, True)
             self.secondary.cache_klm(np.atleast_2d(klm), idx, component)
         return self.secondary.get_est(idx, component, scale)
 
@@ -117,7 +127,7 @@ class Base:
                 mf_qlm = self.get_qmflm(idx, self.idxs_mf, component=component)
                 qlm -= mf_qlm
             klm = alm_copy(qlm, None, Lmax, Lmax)
-            almxfl(klm, self.secondary.CLfids[component*2][:Lmax+1] > 0, Lmax, True)
+            almxfl(klm, self.active(component, Lmax + 1), Lmax, True)
             self.secondary.cache_klm(np.atleast_2d(klm), idx, component)
         return self.secondary.get_est(idx, component, scale)
 
@@ -197,7 +207,7 @@ class Base:
             scale = 'k' if self.ID in ['lensing'] else 'p' #NOTE Plancklens by default returns p scale (for lensing). Delensalot works with convergence
             R_unl0 = self.get_response_unl(comp, scale=scale)
             chh_comp = self.chh[comp]
-            buff = cli(R_unl0[:lmax+1] + cli(chh_comp)) * (chh_comp > 0)
+            buff = cli(R_unl0[:lmax+1] + cli(chh_comp)) * self.active(comp, len(chh_comp))
             ret.append(np.array(buff))
         return ret
 

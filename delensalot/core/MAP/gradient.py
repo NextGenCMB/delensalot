@@ -86,10 +86,11 @@ class SharedFilters:
 
 class Gradient(SharedFilters):
     subs: List[Union[LensingGradientSub, BirefringenceGradientSub]]
-    def __init__(self, subs, ipriormatrix, verbose=False):
+    def __init__(self, subs, ipriormatrix, prior_mean00=None, verbose=False):
         super().__init__(subs[0]) # NOTE I am assuming the ivf and wf class are the same in all gradients
         self.subs: List[Union[LensingGradientSub, BirefringenceGradientSub]] = subs
         self.ipriormatrix = ipriormatrix
+        self.prior_mean00 = np.zeros(len(ipriormatrix)) if prior_mean00 is None else np.asarray(prior_mean00, dtype=float)   # NOTE per component, (0,0) alm
         self.component = [comp for sub in self.subs for comp in sub.component]
         self.comp2idx = {comp: i for i, comp in enumerate(self.component)}
         # self.sub1: LensingGradientSub = object.__new__(LensingGradientSub)()
@@ -108,7 +109,7 @@ class Gradient(SharedFilters):
                 log.info(f'calculating total gradient for {sub.ID}')
                 buff = -sub.get_gradient_meanfield(it=it) + sub.get_gradient_quad(it=it, data=data)
                 for compi, comp in enumerate(sub.component):
-                    buff[compi] = almxfl(buff[compi], sub.chh[comp] > 0, None, False)
+                    buff[compi] = almxfl(buff[compi], np.arange(len(sub.chh[comp])) >= sub.Lmin[comp], None, False)
                 totgrad.append(buff)
         prior = self.get_gradient_prior(it=it-1)
         totgrad = [a + b for a, b in zip(totgrad, prior)]
@@ -136,6 +137,7 @@ class Gradient(SharedFilters):
         orig = self._get_est_for_prior(it=it)
         original_shapes = [arr.shape for arr in orig]
         est = np.vstack(orig)
+        est[:, 0] -= self.prior_mean00   # NOTE prior term C^-1 (x - mu); mu only in the (0,0) alm (alpha0), zero otherwise
 
         result = []
         for xi, x in enumerate(self.ipriormatrix):
@@ -258,6 +260,7 @@ class GradSub:
         self.component = gradient_desc['component']
         self.ID = gradient_desc['ID']
         self.chh = gradient_desc['chh']
+        self.Lmin = gradient_desc['Lmin']
         libdir = gradient_desc['libdir']
 
         self.geom_lib = gradient_desc['sec_operator'].operators[-1].lenjob_geomlib

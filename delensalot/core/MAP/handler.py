@@ -430,6 +430,8 @@ class Likelihood:
             "k"   → return H0 in k-like units for p and w
         diagonal_only:
             True  → only diagonal Fisher block
+        Components not reconstructed at L (unphysical, or L < Lmin) are fixed: they are removed from the
+        Fisher block before the inversion (not masked afterwards), see NOTE below.
         """
 
         assert use in ('unl', 'len')
@@ -444,6 +446,16 @@ class Likelihood:
         lmax = QE_searchs[0].fq.lm_max_qlm[0]
         L = np.arange(lmax + 1)
         f = 0.5 * L * (L + 1)
+
+        def _unphysical_Lmask(comp, L):
+            if comp == 'p': # dipole measurable
+                return L >= 1
+            if comp == 'w': # curl dipole unphysical
+                return L >= 2
+            return np.ones_like(L, dtype=bool)   # NOTE f: alpha0 (L = 0) and the beta dipole are physical; Lmin decides
+
+        # NOTE which components are reconstructed at each L (as the iterator: no update below Lmin, independent of the prior)
+        active = np.array([_unphysical_Lmask(comp, L) & (L >= QE_searchs[si].Lmin[comp]) for si, comp in labels])   # (N, lmax+1)
 
         comp_to_src = {'p': 'p', 'w': 'x', 'f': 'a', 'x': 'x', 'a': 'a'}
 
@@ -485,11 +497,14 @@ class Likelihood:
                     invC = 0.0
                 F_phi[i, j, :] = Rphi + invC
 
-
+        # NOTE invert only the block of the reconstructed components: a fixed component (e.g. w at L = 1, no prior)
+        # must not enter the inversion. At L = 1 the beta and curl dipoles are degenerate (R_fx^2 / R_xx = R_ff), so
+        # inverting with w and masking afterwards leaves H0_ff = C_ff (prior only) -> 40x too large f step.
         H_phi = np.zeros_like(F_phi)
         for ell in range(lmax + 1):
-            F_L = F_phi[:, :, ell]
-            H_phi[:, :, ell] = np.linalg.pinv(F_L, rcond=1e-24)
+            a = np.flatnonzero(active[:, ell])
+            if a.size:
+                H_phi[np.ix_(a, a, [ell])] = np.linalg.pinv(F_phi[a][:, a, ell], rcond=1e-24)[:, :, None]
 
         if curvature_scale == "k":
             A = np.ones((N, lmax + 1))
@@ -508,26 +523,7 @@ class Likelihood:
         else:
             H0 = H_phi
 
-        def _unphysical_Lmask(comp, L):
-            if comp == 'p': # dipole measurable
-                return L >= 1
-            if comp == 'w': # curl dipole unphysical
-                return L >= 2
-            if comp == 'f':
-                return L >= 2
-            return np.ones_like(L, dtype=bool)
-
-        for i, (si, comp_i) in enumerate(labels):
-            C_field = np.zeros(lmax + 1)
-            C_field[:min(lmax + 1, len(QE_searchs[si].chh[comp_i]))] = QE_searchs[si].chh[comp_i][:lmax + 1]
-            keep = _unphysical_Lmask(comp_i, L) & (C_field > 0)   # as the iterator: no update where the prior is zero (L < Lmin)
-            kill = ~keep
-            if np.any(kill):
-                H0[i, :, kill] = 0.0
-                H0[:, i, kill] = 0.0
-
         return H0
-
 
     def __getattr__(self, name):
         # NOTE this forwards the method call to the gradient_lib

@@ -112,6 +112,7 @@ def _grad_builder_lensing(dl, libdir, extras):
         "ID": "lensing",
         "sec_operator": full_sec_operator,
         "chh": chh_dict,
+        "Lmin": {comp: dl.Lmin[comp] for comp in dl.analysis_secondary["lensing"]["component"]},
         "data_key": dl.data_key,
         # "geomlib": get_geom(("thingauss", {"lmax": dl.lm_max_pri[0] + 2048, "smax": 3})),
     }
@@ -145,6 +146,7 @@ def _grad_builder_bire(dl, libdir, extras):
         "ID": "birefringence",
         "sec_operator": full_sec_operator,
         "chh": chh_dict,
+        "Lmin": {comp: dl.Lmin[comp] for comp in dl.analysis_secondary["birefringence"]["component"]},
     }
 
     bire_grad = BirefringenceGradientSub(quad_desc)
@@ -342,6 +344,15 @@ class l2base_Transformer:
         dl.cls_unl = {**sp['unl'], **{k: v for cls in sp['sec'].values() for k, v in cls.items()}}
         dl.CLfids = fiducial_spectra.cut_CLfids(sp['sec'], dl.analysis_secondary, dl.Lmin)
         dl.CLfidsNoLmin = fiducial_spectra.cut_CLfids(sp['sec'], dl.analysis_secondary, dl.noLmin)
+        # NOTE alpha0 (birefringence L = 0) is reconstructed only if Lmin['f'] = 0; its prior comes from alpha0_prior, not from the spectra
+        prior = an.alpha0_prior if isinstance(an.alpha0_prior, dict) else {'type': 'flat'}
+        dl.alpha0_mean00 = 0.
+        if dl.Lmin.get('f', 2) == 0 and 'birefringence' in dl.CLfids:
+            if prior['type'] == 'gaussian':
+                dl.CLfids['birefringence']['ff'][0] = 4 * np.pi * np.deg2rad(prior['sigma_deg'])**2   # Var(beta_00) = 4 pi sigma^2
+                dl.alpha0_mean00 = np.sqrt(4 * np.pi) * np.deg2rad(prior['mean_deg'])                 # beta_00 = sqrt(4 pi) alpha0
+            else:
+                assert prior['type'] == 'flat', f"alpha0_prior type must be 'flat' or 'gaussian', got {prior['type']}"
         dl.zbounds = (-1,1)
         dl.zbounds_len = (-1,1)
         dl.transferfunction = utils_plancklens.gauss_beamtransferfunction(an.beam_FWHM, dl.lm_max_sky, an.lmin_teb, an.transfer_has_pixwindow, cf.noisemodel.geominfo)
@@ -483,6 +494,8 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 "estimator_key": buff[sec],
                 'CLfids': dl.CLfids[sec],
                 "CLfidsNoLmin": dl.CLfidsNoLmin[sec], # Note I need this solely to keep the low L in the meanfield
+                "Lmin": {comp: dl.Lmin[comp] for comp in dl.analysis_secondary[sec]['component']},   # NOTE which L are reconstructed, independent of the prior
+                "prior_mean00": {'f': dl.alpha0_mean00} if sec == 'birefringence' else {},   # NOTE beta_00 of the alpha0 prior mean
                 "subtract_meanfield": dl.subtract_QE_meanfield,
                 "QE_filterqest_desc": QE_filterqest_desc,
                 "ID": sec,
@@ -574,7 +587,8 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 )
 
             ipriormatrix = build_iprior_matrix_from_chhs(chh_all, ncompsallsecs, dl.LM_max[0])
-            gradient = Gradient(**{"subs": grad_subs, "ipriormatrix": ipriormatrix})
+            prior_mean00 = [dl.alpha0_mean00 if (sec == 'birefringence' and comp == 'f') else 0. for sec in seclist_local for comp in dl.analysis_secondary[sec]["component"]]   # NOTE same order as chh_all
+            gradient = Gradient(**{"subs": grad_subs, "ipriormatrix": ipriormatrix, "prior_mean00": prior_mean00})
 
             MAP_likelihood_desc = {
                 "data_container": data_container,
