@@ -7,6 +7,7 @@ import os
 from os.path import join as opj
 
 from delensalot.utils import cli
+from delensalot.utils import Lrange_mask
 from delensalot.core.QE import filterqest
 from delensalot.utility.utils_hp import Alm, almxfl, alm_copy, alm_copy_nd, almxfl_nd
 
@@ -26,9 +27,9 @@ complist_lensing_template_idx = {val: i for i, val in enumerate(complist_lensing
 complist_birefringence_template = ['f']
 
 class Base:
-    def __init__(self, CLfids, CLfidsNoLmin, estimator_key, QE_filterqest_desc, Lmin, prior_mean00=None, ID='generic', libdir=None, idxs_mf=[], subtract_meanfield=True, init_filterqest=False, qmflm_fn=None):
+    def __init__(self, CLfids, CLfidsNoLmin, estimator_key, QE_filterqest_desc, Lrange, prior_mean00=None, ID='generic', libdir=None, idxs_mf=[], subtract_meanfield=True, init_filterqest=False, qmflm_fn=None):
         self.estimator_key = estimator_key
-        self.Lmin = Lmin   # NOTE {comp: Lmin}: which L are reconstructed, independent of the prior (C_L = 0 at L >= Lmin means a flat prior)
+        self.Lrange = Lrange   # NOTE {comp: Lmin}: which L are reconstructed, independent of the prior (C_L = 0 at L >= Lmin means a flat prior)
         self.prior_mean00 = prior_mean00 or {}   # NOTE {comp: prior mean of the (0,0) alm}, e.g. sqrt(4 pi) alpha0 for 'f'
         self.CLfids = CLfids
         self.CLfidsNoLmin = CLfidsNoLmin
@@ -66,7 +67,7 @@ class Base:
 
     def active(self, component, n):
         """bool mask over L = 0..n-1: reconstructed multipoles of this component (L >= Lmin)"""
-        return np.arange(n) >= self.Lmin[component]
+        return Lrange_mask(self.Lrange[component], n)
 
     def init_filterqest(self):
         self.qlms = self.fq._init_filterqest()

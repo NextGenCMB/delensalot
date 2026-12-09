@@ -63,7 +63,8 @@ class DELENSALOT_Analysis(DELENSALOT_Concept):
         idxs (np.array[int]):            simulation indices to use for the delensalot job
         idxs_mf (np.array[int]):         simulation indices to use for the calculation of the mean-field
         TEMP_suffix (str):                  identifier to customize TEMP directory of the analysis
-        Lmin (int):                         minimum L for reconstructing the lensing potential
+        Lrange (dict):                      reconstructed L range per component, {comp: (Lmin, Lmax)}, Lmax None = up to LM_max (e.g. 'f': (0, 0): alpha0 only). Must list every analysed component
+        Lmin (int, list, dict):             legacy short form of Lrange: (Lmin, None) per component; ignored if Lrange is given
         zbounds (tuple[int or str,float]):  latitudinal boundary (-1 to 1), or identifier together with noise level ratio treshold at which lensing reconstruction is perfromed.
         zbounds_len (tuple[int]):           latitudinal extended boundary at which lensing reconstruction is performed, and used for iterative lensing reconstruction
         lm_max_ivf (tuple[int]):            maximum `\ell` and m for which inverse variance filtering is done
@@ -84,6 +85,7 @@ class DELENSALOT_Analysis(DELENSALOT_Concept):
     TEMP_suffix =           attr.field(default=DEFAULT_NotAValue)
     mask_fn =               attr.field(default=DEFAULT_NotAValue)
     Lmin =                  attr.field(default=DEFAULT_NotAValue)
+    Lrange =                attr.field(default=DEFAULT_NotAValue)
     lmin_teb =              attr.field(default=DEFAULT_NotAValue)
     fid_info =              attr.field(default=None)
     alpha0_prior =          attr.field(default=None)

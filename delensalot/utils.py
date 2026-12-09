@@ -228,6 +228,11 @@ def camb_clfile(fname, lmax=None):
         cls['pe'][ell[idc]] = cols[7][idc] / wptpe(ell[idc])
     return cls
 
+def Lrange_mask(Lrange, n):
+    """bool mask over L = 0..n-1 for a reconstructed range (Lmin, Lmax); Lmax None = no upper limit"""
+    lo, hi = Lrange; L = np.arange(n)
+    return (L >= lo) & ((L <= hi) if hi is not None else True)
+
 def cls2dls(cls):
     """Turns cls dict. into camb cl array format"""
     keys = ['tt', 'ee', 'bb', 'te']

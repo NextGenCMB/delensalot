@@ -29,6 +29,7 @@ safelist = [
     'operator_info',
     "subtract_QE_meanfield",
     "Lmin", # safe if MAP folder deleted
+    "Lrange", # safe if MAP folder deleted
 ]
 
 DEFAULT_NotAValue = -123456789

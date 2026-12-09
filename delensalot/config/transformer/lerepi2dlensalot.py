@@ -112,7 +112,7 @@ def _grad_builder_lensing(dl, libdir, extras):
         "ID": "lensing",
         "sec_operator": full_sec_operator,
         "chh": chh_dict,
-        "Lmin": {comp: dl.Lmin[comp] for comp in dl.analysis_secondary["lensing"]["component"]},
+        "Lrange": {comp: dl.Lrange[comp] for comp in dl.analysis_secondary["lensing"]["component"]},
         "data_key": dl.data_key,
         # "geomlib": get_geom(("thingauss", {"lmax": dl.lm_max_pri[0] + 2048, "smax": 3})),
     }
@@ -146,7 +146,7 @@ def _grad_builder_bire(dl, libdir, extras):
         "ID": "birefringence",
         "sec_operator": full_sec_operator,
         "chh": chh_dict,
-        "Lmin": {comp: dl.Lmin[comp] for comp in dl.analysis_secondary["birefringence"]["component"]},
+        "Lrange": {comp: dl.Lrange[comp] for comp in dl.analysis_secondary["birefringence"]["component"]},
     }
 
     bire_grad = BirefringenceGradientSub(quad_desc)
@@ -326,13 +326,21 @@ class l2base_Transformer:
             dl.analysis_secondary[sec]['lm_max_pri'] = cf.analysis.lm_max_pri
             dl.analysis_secondary[sec]['lm_max_sky'] = cf.analysis.lm_max_sky
         
-        # NOTE this is to catch varying Lmin. It also supports that Lmin may come as list, or only a single value.
-        # I make sure that the secondaries are sorted accordingly before I assign the Lmin values
-        if isinstance(cf.analysis.Lmin, dict):
-            dl.Lmin = cf.analysis.Lmin
-        elif isinstance(cf.analysis.Lmin, (int, list, np.ndarray)):
-            dl.Lmin = {comp: cf.analysis.Lmin if isinstance(cf.analysis.Lmin, int) or len(cf.analysis.Lmin) == 1 
-                    else cf.analysis.Lmin[i] for i, comp in enumerate(complist_sorted)}
+        # NOTE reconstructed L range per component: analysis.Lrange = {comp: (Lmin, Lmax or None)}; legacy analysis.Lmin -> (Lmin, None)
+        Lrange_cf = getattr(cf.analysis, 'Lrange', None)
+        if isinstance(Lrange_cf, dict):
+            missing = [c for c in complist_sorted if c not in Lrange_cf]
+            assert not missing, f"analysis.Lrange must give a range for every analysed component, missing {missing}"
+            dl.Lrange = {c: (int(Lrange_cf[c][0]), None if Lrange_cf[c][1] is None else int(Lrange_cf[c][1])) for c in complist_sorted}
+        else:
+            # NOTE legacy: Lmin may come as dict, list or a single value; secondaries sorted before assigning
+            if isinstance(cf.analysis.Lmin, dict):
+                Lmin_ = cf.analysis.Lmin
+            else:
+                Lmin_ = {comp: cf.analysis.Lmin if isinstance(cf.analysis.Lmin, int) or len(cf.analysis.Lmin) == 1
+                         else cf.analysis.Lmin[i] for i, comp in enumerate(complist_sorted)}
+            dl.Lrange = {c: (Lmin_[c], None) for c in Lmin_}
+        dl.Lmin = {c: r[0] for c, r in dl.Lrange.items()}   # NOTE derived lower ends, used only for the spectra cut and the alpha0 switch below
         dl.noLmin = {key: 1. for key in dl.Lmin.keys()}
 
         # NOTE everything the reconstruction assumes comes from analysis.fid_info; None = the sim truth
@@ -494,7 +502,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 "estimator_key": buff[sec],
                 'CLfids': dl.CLfids[sec],
                 "CLfidsNoLmin": dl.CLfidsNoLmin[sec], # Note I need this solely to keep the low L in the meanfield
-                "Lmin": {comp: dl.Lmin[comp] for comp in dl.analysis_secondary[sec]['component']},   # NOTE which L are reconstructed, independent of the prior
+                "Lrange": {comp: dl.Lrange[comp] for comp in dl.analysis_secondary[sec]['component']},
                 "prior_mean00": {'f': dl.alpha0_mean00} if sec == 'birefringence' else {},   # NOTE beta_00 of the alpha0 prior mean
                 "subtract_meanfield": dl.subtract_QE_meanfield,
                 "QE_filterqest_desc": QE_filterqest_desc,

@@ -10,7 +10,7 @@ from plancklens import qest, qresp
 from delensalot.core.MAP import field, gradient, curvature, functionforwardlist
 from delensalot.core.MAP.context import get_computation_context, preserve_context
 
-from delensalot.utils import cli
+from delensalot.utils import Lrange_mask, cli
 from delensalot.utility.utils_hp import Alm, almxfl, alm2cl, alm_copy, alm_copy_nd
 from delensalot.config.config_manager import get_config
 
@@ -292,6 +292,7 @@ class Minimizer:
 
 
 class Likelihood:
+    Lfsky = 0
     def __init__(self, data_container, gradient_lib, libdir, QE_searchs):
         self.data = None
         self.data_container = data_container # TODO looks like this can be removed
@@ -455,7 +456,7 @@ class Likelihood:
             return np.ones_like(L, dtype=bool)   # NOTE f: alpha0 (L = 0) and the beta dipole are physical; Lmin decides
 
         # NOTE which components are reconstructed at each L (as the iterator: no update below Lmin, independent of the prior)
-        active = np.array([_unphysical_Lmask(comp, L) & (L >= QE_searchs[si].Lmin[comp]) for si, comp in labels])   # (N, lmax+1)
+        active = np.array([_unphysical_Lmask(comp, L) & Lrange_mask(QE_searchs[si].Lrange[comp], L.size) for si, comp in labels])   # (N, lmax+1)
 
         comp_to_src = {'p': 'p', 'w': 'x', 'f': 'a', 'x': 'x', 'a': 'a'}
 
@@ -482,10 +483,10 @@ class Likelihood:
                 src = comp_to_src[comp_j]
                 RG, RC, RGC, RCG = qresp.get_response(QE_key, lmax_ivf, src, cls, cls, fal, lmax_qlm=lmax)
                 Rphi = _resp_project(QE_key, src, RG, RC, RGC, RCG, lmax)
-                Lfs = getattr(self, 'Lfsky', 0)          # NOTE 0 = monopole only (= this morning's behaviour)
+                Lfs = type(self).Lfsky                      # NOTE 0 = monopole only
                 if fsky < 1.:
                     Rphi = np.array(Rphi, dtype=float, copy=True)
-                    Rphi[:Lfs + 1] *= fsky                # NOTE cut-sky curvature for L <= Lfs, all (i, j) so the block stays pos. def.
+                    Rphi[:Lfs + 1] *= fsky                  # NOTE cut-sky curvature for L <= Lfs, all (i, j) so the block stays pos. def.
 
                 # ---- Prior handling (diagonal only) ----
                 if i == j:

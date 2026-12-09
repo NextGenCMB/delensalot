@@ -19,7 +19,7 @@ from lenspyx.utils_hp import synalm
 from delensalot.core.MAP import field, operator
 from delensalot.core.MAP.context import get_computation_context
 
-from delensalot.utils import cli
+from delensalot.utils import cli, Lrange_mask
 from delensalot.utility.utils_hp import Alm, almxfl, alm2cl, alm_copy, almxfl_nd, alm_copy_nd, default_rng, synalm
 from delensalot.config.config_manager import get_config
 
@@ -109,7 +109,7 @@ class Gradient(SharedFilters):
                 log.info(f'calculating total gradient for {sub.ID}')
                 buff = -sub.get_gradient_meanfield(it=it) + sub.get_gradient_quad(it=it, data=data)
                 for compi, comp in enumerate(sub.component):
-                    buff[compi] = almxfl(buff[compi], np.arange(len(sub.chh[comp])) >= sub.Lmin[comp], None, False)
+                    buff[compi] = almxfl(buff[compi], Lrange_mask(sub.Lrange[comp], len(sub.chh[comp])), None, False)
                 totgrad.append(buff)
         prior = self.get_gradient_prior(it=it-1)
         totgrad = [a + b for a, b in zip(totgrad, prior)]
@@ -260,7 +260,7 @@ class GradSub:
         self.component = gradient_desc['component']
         self.ID = gradient_desc['ID']
         self.chh = gradient_desc['chh']
-        self.Lmin = gradient_desc['Lmin']
+        self.Lrange = gradient_desc['Lrange']
         libdir = gradient_desc['libdir']
 
         self.geom_lib = gradient_desc['sec_operator'].operators[-1].lenjob_geomlib
