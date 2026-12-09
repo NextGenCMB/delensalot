@@ -25,6 +25,21 @@ def _plots_enabled():
         return False
 
 
+_LIVE = {'handle': None, 'exec': None, 'prev': None, 'nsolve': 0}   # one live figure per notebook cell
+
+
+def _notebook_exec_count():
+    """execution count of the running Jupyter cell, None outside a notebook"""
+    try:
+        from IPython import get_ipython
+        ip = get_ipython()
+        if ip is None or ip.__class__.__name__ != 'ZMQInteractiveShell':
+            return None
+        return ip.execution_count
+    except Exception:
+        return None
+
+
 class CGDiagnostics:
     def __init__(self, bands=((2, 30), (30, 300), (300, None))):
         self.on = _plots_enabled()
@@ -46,12 +61,18 @@ class CGDiagnostics:
         return out
 
     def show(self):
+        """one figure per notebook cell, updated in place; grey dashed = final iteration of the previous solve"""
         if not self.on or not self.residual:
             return
         import matplotlib.pyplot as plt
         n = len(self.residual)
         colors = [plt.cm.rainbow(i / max(1, n - 1)) for i in range(n)]
         fig, ax = plt.subplots(1, 2, figsize=(13, 4.5))
+        if _LIVE['prev'] is not None:
+            for r in _LIVE['prev'][0]:
+                ax[0].plot(r, color='0.55', lw=2, ls='--', alpha=0.8)
+            for a in _LIVE['prev'][1]:
+                ax[1].plot(a, color='0.55', lw=2, ls='--', alpha=0.8)
         for i, (res, xs) in enumerate(zip(self.residual, self.x)):
             c = 'black' if i == n - 1 else colors[i]
             for r in res:
@@ -61,11 +82,21 @@ class CGDiagnostics:
         for a, lab in zip(ax, [r'$C_\ell^{\rm residual}$', r'$C_\ell^{x}$']):
             a.set_yscale('log'); a.set_xscale('log')
             a.set_xlabel(r'$\ell$'); a.set_ylabel(lab); a.grid(alpha=.3)
-        fig.suptitle(f'CG diagnostics ({n} iterations, black = last)')
+        _LIVE['nsolve'] += 1
+        fig.suptitle(f'CG solve #{_LIVE["nsolve"]}: {n} iterations (black = last, grey dashed = previous solve)')
         fig.tight_layout()
-        plt.show()
+        ex = _notebook_exec_count()
+        if ex is None:
+            plt.show()
+        else:
+            from IPython.display import display
+            if _LIVE['handle'] is None or _LIVE['exec'] != ex:
+                _LIVE['handle'] = display(fig, display_id=True)
+                _LIVE['exec'] = ex
+            else:
+                _LIVE['handle'].update(fig)
         plt.close(fig)
-
+        _LIVE['prev'] = (self.residual[-1], self.x[-1])
 
 def _banded_dot(teblm1, teblm2, lmin, lmax):
     lm = Alm.getlmax(teblm1[1].size, None)

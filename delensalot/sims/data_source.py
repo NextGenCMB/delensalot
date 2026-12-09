@@ -193,7 +193,136 @@ class IsoWhiteNoise:
             self.cacher.cache(fn, noise)  
         return self.cacher.load(fn)
 
+class WhiteNoise:
+    """White noise from unit-variance pixel phases, optionally modulated by relative hits.
 
+    noise_info:
+        nlev (dict):       {'T': muK-arcmin, 'P': muK-arcmin}, the level at rhits = 1
+        rhits (optional):  relative hits (path to .npy/.fits or array, max 1). Noise map *= 1/sqrt(rhits),
+                           0 where rhits = 0. Same convention as the analysis NoiseModel (N^-1 ∝ rhits).
+        lm_max, libdir/fns/spin/space: as before (external noise maps via libdir + fns)
+    """
+    def __init__(self, geominfo=DNaV, noise_info=DNaV, libdir_suffix=DNaV):
+        self.geominfo = geominfo
+        if geominfo == DNaV:
+            self.geominfo = ('healpix', {'nside':2048})
+        self.geom_lib = get_geom(self.geominfo)
+        self.noise_weight = self._load_noise_weight(noise_info.get('rhits', None))
+        if noise_info.get('libdir', DNaV) == DNaV:
+            # NOTE phases are unit variance: path from geometry only, nlev and rhits untouched (B5a)
+            self.libdir = naming.noise_phase_dir(libdir_suffix, self.geominfo)
+            self.pix_lib_phas = phas.pix_lib_phas(self.libdir, 3, (self.geom_lib.npix(),))
+            noise_info['libdir'] = DNaV # self.libdir
+            noise_info['spin'] = 2
+        else:
+            if noise_info.get('fns', DNaV) == DNaV:
+                assert 0, "must provide fns"
+            assert 'spin' in noise_info, "must provide spin"
+            assert self.noise_weight is None, "rhits only applies to generated noise, not to external noise maps"
+            noise_info.setdefault('libdir', opj(noise_info['libdir'], noise_info['fns']))
+        self.noise_info = noise_info
+
+        self.cacher = cachers.cacher_mem(safe=True)
+
+    def _load_noise_weight(self, rhits):
+        """1/sqrt(rhits) on the noise geometry, 0 where rhits = 0; None for uniform noise"""
+        if rhits is None or (isinstance(rhits, int) and rhits == DNaV):
+            return None
+        if isinstance(rhits, str):
+            r = np.load(rhits) if rhits.endswith('.npy') else hp.read_map(rhits)
+        else:
+            r = np.asarray(rhits, dtype=float)
+        r = np.asarray(r, dtype=float)
+        if self.geominfo[0] == 'healpix' and r.size != self.geom_lib.npix():
+            r = hp.ud_grade(r, self.geominfo[1]['nside'])
+        assert r.size == self.geom_lib.npix(), f"rhits has {r.size} pixels, noise geometry {self.geom_lib.npix()}"
+        assert r.min() >= 0 and np.isclose(r.max(), 1.), "rhits must be relative hits with max 1 (same convention as NoiseModel)"
+        return np.where(r > 0, 1. / np.sqrt(np.where(r > 0, r, 1.)), 0.)
+
+    def get_sim_noise(self, idx, space, field, spin=2):
+        if space == 'alm' and spin == 2:
+            assert 0, "I don't think you want qlms ulms."
+        if field == 'temperature' and spin == 2:
+            assert 0, "I don't think you want spin-2 temperature."
+        if field == 'temperature' and 'T' not in self.noise_info['nlev']:
+            assert 0, "need to provide T key in nlev"
+        if field == 'polarization' and 'P' not in self.noise_info['nlev']:
+            assert 0, "need to provide P key in nlev"
+        fn = 'noise_space{}_spin{}_field{}_{}'.format(space, spin, field, idx)
+        if not self.cacher.is_cached(fn):
+            if self.noise_info['libdir'] == DNaV:
+                if self.geominfo[0] == 'healpix':
+                    vamin = np.sqrt(hp.nside2pixarea(self.geominfo[1]['nside'], degrees=True)) * 60
+                else:
+                    ## FIXME this is a rough estimate, based on total sky coverage / npix()
+                    vamin =  np.sqrt(4*np.pi) * (180/np.pi) / self.geom_lib.npix() * 60
+                w = 1. if self.noise_weight is None else self.noise_weight   # NOTE inhomogeneous depth in pixel space, before any transform
+                if field == 'polarization':
+                    noise1 = self.noise_info['nlev']['P'] / vamin * self.pix_lib_phas.get_sim(int(idx), idf=1) * w
+                    noise2 = self.noise_info['nlev']['P'] / vamin * self.pix_lib_phas.get_sim(int(idx), idf=2) * w
+                    noise = np.array([noise1, noise2])
+                    if space == 'map':
+                        if spin == 0:
+                            alm_buffer = self.geom_lib.map2alm_spin(noise, spin=2, lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                            noise1 = self.geom_lib.alm2map(alm_buffer[0], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                            noise2 = self.geom_lib.alm2map(alm_buffer[1], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                            noise = np.array([noise1, noise2])
+                    elif space == 'alm':
+                        noise = self.geom_lib.map2alm_spin(noise, spin=2, lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                elif field == 'temperature':
+                    noise = self.noise_info['nlev']['T'] / vamin * self.pix_lib_phas.get_sim(int(idx), idf=0) * w
+                    if space == 'alm':
+                        noise = self.geom_lib.map2alm(noise, lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+            else:
+                # FIXME similar to get_sim_obs, catch multiple maps in same .fits
+                if field == 'polarization':
+                    if self.noise_info['spin'] == 2:
+                        noise1 = load_file_wsec(opj(self.noise_info['libdir'], self.noise_info['fns']['Q'].format(idx)))
+                        noise2 = load_file_wsec(opj(self.noise_info['libdir'], self.noise_info['fns']['U'].format(idx)))
+                    elif self.noise_info['spin'] == 0:
+                        noise1 = load_file_wsec(opj(self.noise_info['libdir'], self.noise_info['fns']['E'].format(idx)))
+                        noise2 = load_file_wsec(opj(self.noise_info['libdir'], self.noise_info['fns']['B'].format(idx)))
+                    noise = np.array([noise1, noise2])
+                    if self.noise_info['space'] == 'map':
+                        if space == 'alm':
+                            if self.noise_info['spin'] == 0:
+                                noise1 = self.geom_lib.map2alm(noise[0], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                noise2 = self.geom_lib.map2alm(noise[1], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                noise = np.array([noise1, noise2])
+                            elif self.noise_info['spin'] == 2:
+                                noise = self.geom_lib.map2alm_spin(noise, spin=self.noise_info['spin'], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                        elif space == 'map':
+                            if self.noise_info['spin'] != spin:
+                                if self.noise_info['spin'] == 0:
+                                    alm_buffer1 = self.geom_lib.map2alm(noise[0], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                    alm_buffer2 = self.geom_lib.map2alm(noise[1], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                    noise = self.geom_lib.alm2map_spin([alm_buffer1,alm_buffer2], lmax=self.noise_info['lm_max'][0], spin=spin, mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                elif self.noise_info['spin'] == 2:
+                                    alm_buffer = self.geom_lib.map2alm_spin(noise, spin=self.noise_info['spin'], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                    noise1 = self.geom_lib.alm2map(alm_buffer[0], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                    noise2 = self.geom_lib.alm2map(alm_buffer[1], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                    noise = np.array([noise1, noise2])
+                    elif self.noise_info['space'] == 'alm':
+                        if space == 'map':
+                            if spin == 0:
+                                noise1 = self.geom_lib.map2alm(noise[0], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                noise2 = self.geom_lib.map2alm(noise[1], lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                                noise = np.array([noise1, noise2])
+                            elif spin == 2:
+                                noise = self.geom_lib.alm2map_spin(noise, spin=spin, lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                elif field == 'temperature':
+                    noise = np.array(load_file_wsec(opj(self.noise_info['libdir'], self.noise_info['fns']['T'].format(idx))))
+                    if self.noise_info['space'] == 'map':
+                        if space == 'alm':
+                            noise = self.geom_lib.map2alm(noise, lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+                    elif self.noise_info['space'] == 'alm':
+                        if space == 'map':
+                            noise = self.geom_lib.alm2map(noise, lmax=self.noise_info['lm_max'][0], mmax=self.noise_info['lm_max'][1], nthreads=4)
+            self.cacher.cache(fn, noise)
+        return self.cacher.load(fn)
+
+
+IsoWhiteNoise = WhiteNoise   # NOTE old name, kept so existing imports keep working
 class Cls:
     """class for accessing CAMB-like file for CMB power spectra, optionally a distinct file for the lensing field (grad and curl component), and birefringence
     """    
@@ -1047,7 +1176,7 @@ class DataSource:
                 self.sky_lib = Xsky(pri_lib=self.pri_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), operator_info=copy.deepcopy(operator_info), fixed_secondary_seed=fixed_secondary_seed, operator_order=operator_order, gaussianized_sims=gaussianized_sims, cls_len=self.cls_lib.Cl_dict_len)
 
             if obs_info['noise_info'].get('libdir', DNaV) == DNaV:
-                noise_lib = IsoWhiteNoise(geominfo=geominfo, noise_info=obs_info['noise_info'], libdir_suffix=libdir_suffix)
+                noise_lib = WhiteNoise(geominfo=geominfo, noise_info=obs_info['noise_info'], libdir_suffix=libdir_suffix)
                 obs_info['noise_info'].update({'noise_lib':noise_lib})
                 self.noise_lib = noise_lib
             self.obs_lib = Xobs(maps=DNaV, sky_lib=self.sky_lib, geominfo=geominfo, CMB_info=copy.deepcopy(CMB_info), obs_info=obs_info)

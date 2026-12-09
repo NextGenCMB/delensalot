@@ -107,7 +107,7 @@ class Base:
         self.bfgs_h = bfgs.BFGSHessian(self.h0, **bfgs_desc)
         
         setting_hb = setting_masked if sky_coverage == "masked" else setting_fullsky
-        # setting_hb = setting_fullsky # NOTE need to manually set this for now
+        setting_hb = setting_fullsky # NOTE need to manually set this for now
         self.stepper = {sub.ID: harmonicbump(**setting_hb(sub),) for sub in self.gradient_lib.subs}
 
         self.iprior_list = np.diagonal(self.gradient_lib.ipriormatrix).T

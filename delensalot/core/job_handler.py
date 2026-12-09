@@ -126,13 +126,16 @@ class DataContainer:
 
             tf_label = ds.obs_info.get('transfunction_label', DEFAULT_NotAValue)
             assert isinstance(tf_label, str), "obs_info['transfunction_label'] is required: readable name of the transfer function, e.g. 'gauss1.5'"
-            self.libdir = naming.sim_obs_dir(self.libdir_sky, ds.nlev, tf_label, ds.geominfo)
+            rhits = ds.obs_info['noise_info'].get('rhits', None)
+            rhits_hash = naming.content_hash(rhits) if rhits is not None else None   # NOTE file bytes (path) or array bytes
+            self.libdir = naming.sim_obs_dir(self.libdir_sky, ds.nlev, tf_label, ds.geominfo, rhits_hash)
             obs_params = {
                 'nlev': ds.nlev,
                 'transfunction_label': tf_label,
                 'transfunction': np.asarray(ds.obs_info['transfunction']),
                 'geominfo': ds.geominfo,
                 'noise_geominfo': ds.obs_info['noise_info'].get('geominfo'),
+                **({'rhits': rhits_hash} if rhits_hash else {}),   # NOTE only when set, so existing obs dirs keep matching their data.info
             }
             self.fns = self.set_basename_obs()
             

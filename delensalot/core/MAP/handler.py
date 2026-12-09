@@ -459,6 +459,11 @@ class Likelihood:
 
         comp_to_src = {'p': 'p', 'w': 'x', 'f': 'a', 'x': 'x', 'a': 'a'}
 
+        dc = getattr(self, 'data_container', None)
+        fp = getattr(dc, 'footprint', None) if dc is not None else None
+        fsky = float(np.mean(fp)) if fp is not None else 1.
+        log.info(f'build_full_h0: f_sky = {fsky:.4f} for the L = 0 curvature of f')
+
         F_phi = np.zeros((N, N, lmax + 1))
         for i, (si, comp_i) in enumerate(labels):
             search_i = QE_searchs[si]
@@ -477,6 +482,10 @@ class Likelihood:
                 src = comp_to_src[comp_j]
                 RG, RC, RGC, RCG = qresp.get_response(QE_key, lmax_ivf, src, cls, cls, fal, lmax_qlm=lmax)
                 Rphi = _resp_project(QE_key, src, RG, RC, RGC, RCG, lmax)
+                Lfs = getattr(self, 'Lfsky', 0)          # NOTE 0 = monopole only (= this morning's behaviour)
+                if fsky < 1.:
+                    Rphi = np.array(Rphi, dtype=float, copy=True)
+                    Rphi[:Lfs + 1] *= fsky                # NOTE cut-sky curvature for L <= Lfs, all (i, j) so the block stays pos. def.
 
                 # ---- Prior handling (diagonal only) ----
                 if i == j:

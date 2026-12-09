@@ -64,11 +64,13 @@ def sim_sky_dir(libdir_suffix, components, spectra_tag, lm_max_sky, remap_geomin
         seg('secseed', fixed_secondary_seed) if fixed_secondary_seed is not None else '')
     return opj(sim_chain_dir(libdir_suffix), name)
 
-def sim_obs_dir(sky_dir, nlev, transfunction_label, geominfo):
+def sim_obs_dir(sky_dir, nlev, transfunction_label, geominfo, rhits_hash=None):
+    """rhits_hash: content hash of the relative-hits map (inhomogeneous noise), None for uniform noise"""
     name = join_segs(
         seg('nlev', [f'{k}{fmt(v)}' for k, v in sorted(nlev.items())]),
         seg('tf', transfunction_label),
-        geom_seg(geominfo))
+        geom_seg(geominfo),
+        seg('rhits', rhits_hash) if rhits_hash else '')
     return opj(sky_dir, name)
 
 def analysis_dir(TEMP_suffix, datawith=None, OBD=False):
