@@ -147,6 +147,7 @@ def _grad_builder_bire(dl, libdir, extras):
         "sec_operator": full_sec_operator,
         "chh": chh_dict,
         "Lrange": {comp: dl.Lrange[comp] for comp in dl.analysis_secondary["birefringence"]["component"]},
+        "data_key": dl.data_key,
     }
 
     bire_grad = BirefringenceGradientSub(quad_desc)
@@ -475,6 +476,10 @@ class l2delensalotjob_Transformer(l2base_Transformer):
             dl = DELENSALOT_Concept()
             _process_components(dl)
             mask_ = cf.analysis.mask_fn if cf.analysis.mask_fn is not None else ''
+            if os.path.isfile(mask_) and cf.qerec.filtering_type == 'isotropic':
+                log.warning('QE: masked sky with qerec.filtering_type = isotropic -> masked maps are E/B-separated on the full sky '
+                         '(E->B leakage at the edge, spurious EB mean field). Use filtering_type = anisotropic for masked runs.')
+                assert 0, "QE anisotropic seems wrong here for moasked sky"
             if cf.qerec.estimator_key is not None:
                 if cf.qerec.estimator_key != cf.analysis.estimator_key:
                     est_key_loc =  cf.qerec.estimator_key

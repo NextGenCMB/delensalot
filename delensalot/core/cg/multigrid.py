@@ -11,6 +11,10 @@ from delensalot.core.cg import cd_solve, cd_monitors
 import healpy as hp
 import matplotlib.pyplot as plt
 
+import logging
+log = logging.getLogger(__name__)
+MAXITER_DEFAULT = 200   # NOTE used when chain_descr gives iter_max = inf; a finite iter_max from chain_descr wins
+
 class multigrid_stage(object):
     def __init__(self, ids, pre_ops_descr, lmax, nside, iter_max, eps_min, tr, cache):
         self.depth = ids
@@ -66,9 +70,12 @@ class multigrid_chain:
 
         fwd_op = self.opfilt.fwd_op(self.s_cls, self.n_inv_filt)
 
-        cd_solve.cd_solve(soltn, tpn_alm,
+        maxiter = int(self.bstage.iter_max) if np.isfinite(self.bstage.iter_max) else MAXITER_DEFAULT
+        it_done = cd_solve.cd_solve(soltn, tpn_alm,
                           fwd_op, self.bstage.pre_ops, dot_op, monitor,
-                          tr=self.bstage.tr, cache=self.bstage.cache)
+                          tr=self.bstage.tr, cache=self.bstage.cache, maxiter=maxiter)
+        if it_done > maxiter:
+            log.warning(f'multigrid solve: stopped at maxiter = {maxiter} before reaching eps_min = {self.bstage.eps_min}')
         finifunc(soltn, self.s_cls, self.n_inv_filt)
 
     def log(self, stage, iter, eps, **kwargs):
@@ -212,7 +219,8 @@ class pre_op_multigrid:
         monitor = cd_monitors.monitor_basic(self.opfilt.dot_op(),
                             iter_max=self.iter_max, eps_min=self.eps_min, logger=self.logger)
         soltn = talm * 0.0
+        maxiter = int(self.iter_max) if np.isfinite(self.iter_max) else MAXITER_DEFAULT
         cd_solve.cd_solve(soltn, alm_copy(talm, None, self.lmax, self.lmax),
-                          self.fwd_op, self.pre_ops, self.opfilt.dot_op(), monitor, tr=self.tr, cache=self.cache)
+                          self.fwd_op, self.pre_ops, self.opfilt.dot_op(), monitor, tr=self.tr, cache=self.cache, maxiter=maxiter)
 
         return alm_splice(soltn, talm, self.lmax)

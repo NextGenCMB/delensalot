@@ -340,6 +340,12 @@ class LensingGradientSub(GradSub):
                 wflm = self.wfivf_filter.get_wflm(it, self.data_container.get_data(idx))
                 ivfreslm = np.ascontiguousarray(self.wfivf_filter.get_ivfreslm(it, self.data_container.get_data(idx2), wflm))
 
+            if self.data_key == 'eb':        # NOTE EB-only MAP gradient in the delensed frame (Carron 2025, App. C)
+                if np.ndim(wflm) == 1: wflm = np.array([np.zeros_like(wflm), wflm, np.zeros_like(wflm)])
+                gc = self.get_gradient_quad_delensed(it, legs='eb', wflm=wflm, ivfreslm=ivfreslm)
+                if not force_eval: self.cache(gc, it=it, type='quad')
+                return self.gfield.get_quad(it)
+
             resmap_c = np.ascontiguousarray(np.empty((self.geom_lib.npix(),), dtype=wflm.dtype))
             resmap_r = resmap_c.view(rtype[resmap_c.dtype]).reshape((resmap_c.size, 2)).T  # real view onto complex array
             
@@ -379,6 +385,67 @@ class LensingGradientSub(GradSub):
             if not force_eval: self.cache(gc, it=it, type='quad')
             # return gc  # return directly when forced # NOTE only works for truly forcing, otherwise shape is wrong if not curl requested, e.g.
         return self.gfield.get_quad(it)
+
+
+    def get_gradient_quad_delensed(self, it, legs='full', nomagn=False, use_A=True, lq=None, wflm=None, ivfreslm=None):
+        """Quadratic lensing gradient evaluated in the delensed frame (Carron 2025, arXiv:2502.02399, App. C, C5-C6):
+            g(n) = |A_k|(n) [D_k q](n),   q = [D_k^dag Xbar] . eth X^WF        (sign convention as in get_gradient_quad)
+        legs='full': must reproduce get_gradient_quad (identity C5; the test of D^dag, eth, D, |A|)
+        legs='eb'  : B part of D^dag Xbar only (E part of X^WF): EB-only in the delensed frame
+        Band limits: Xbar lm_max_sky (lensed frame); D^dag Xbar and X^WF lm_max_pri (delensed frame);
+        q up to LM_max + (lm_max_pri - lm_max_sky). The q products are formed on their own Gauss-Legendre grid,
+        fine enough to integrate them exactly (the analysis grid is not, for lm_max_pri > lm_max_sky).
+        Computes only, never caches (routing for *_eb keys comes after the tests).
+        NOTE lensing only: a birefringence operator in the chain is ignored here (D = lensing operator).
+        """
+        ctx, _ = get_computation_context()
+        idx, idx2 = ctx.idx, ctx.idx2 or ctx.idx
+        if wflm is None:
+            wflm = self.wfivf_filter.get_wflm(it, self.data_container.get_data(idx))
+            ivfreslm = np.ascontiguousarray(self.wfivf_filter.get_ivfreslm(it, self.data_container.get_data(idx2), wflm))
+        ffi = next(op for op in self.wfivf_filter.sec_operator.operators if getattr(op, 'ID', None) == 'lensing').ffi
+        lmax_s, mmax_s = self.lm_max_in
+        lmax_p, mmax_p = get_config().lm_max_pri                         # NOTE delensed (unlensed) frame: D^dag maps sky -> pri, like the WF
+        lmax_w = Alm.getlmax(wflm[1].size, None)
+        lq = lq or (self.LM_max[0] + (lmax_p - lmax_s))                  # NOTE q needed slightly above LM_max, by the same smear as pri vs sky
+
+        # own GL grid for the q step: exact for (band of q = lmax_p + lmax_w) + lq
+        Lg = int(np.ceil((lmax_p + lmax_w + lq) / 2)) + 1
+        if getattr(self, '_qgeom_L', None) != Lg:
+            self._qgeom, self._qgeom_L = utils_geom.Geom.get_gl_geometry(Lg), Lg
+        qg = self._qgeom
+
+        # 1. delensed IVF leg D^dag Xbar (unlensed frame), E/B alm -> spin-2 map on the q grid
+        eb_del = np.atleast_2d(ffi.lensgclm(np.atleast_2d(ivfreslm[1:]), mmax_s, 2, lmax_p, mmax_p,
+                                            backwards=True, nomagn=nomagn, out_sht_mode='STANDARD'))
+        if legs == 'eb':
+            eb_del = np.copy(eb_del); eb_del[0] = 0.                       # NOTE EB-only: B of the delensed IVF leg
+        Xd = qg.synthesis(eb_del, 2, lmax_p, mmax_p, self.sht_tr)
+        Xd_c = Xd[0] + 1j * Xd[1]
+
+        # 2. unlensed WF gradient eth X^WF, spin 3 and spin 1 (same SpinRaise as in the gradient operator, no remapping)
+        def grad_wf(spin):
+            teb = np.copy(wflm); teb[0] = 0.
+            if legs == 'eb': teb[2] = 0.                                   # NOTE E part of the WF leg
+            operator.SpinRaise(lm_max=(lmax_w, lmax_w)).act(teb, spin=spin)
+            g = qg.synthesis(teb[1:], spin, lmax_w, lmax_w, self.sht_tr)
+            return g[0] + 1j * g[1]
+        q_c = Xd_c.conj() * grad_wf(3) - Xd_c * grad_wf(1).conj()          # spin 1, unlensed frame
+        q_lm = qg.adjoint_synthesis(np.array([q_c.real, q_c.imag]), 1, lq, lq, self.sht_tr)
+
+        # 3. D q: spin-1 field to the observed frame (analysis grid), times the magnification |A|
+        gq = np.atleast_2d(ffi.gclm2lenmap(np.atleast_2d(q_lm), lq, 1, False))
+        if use_A:
+            gq = gq * ffi.dlm2A()[None, :]
+
+        # 4. as in get_gradient_quad: (G, C) alm and kappa-like units
+        gc = self.geom_lib.adjoint_synthesis(gq, 1, self.LM_max[0], self.LM_max[0], self.sht_tr)
+        fl1 = np.sqrt(np.arange(self.LM_max[0] + 1) * np.arange(1, self.LM_max[0] + 2))
+        fl2 = cli(0.5 * np.arange(self.LM_max[0] + 1) * np.arange(1, self.LM_max[0] + 2))
+        for i in range(2):
+            almxfl(gc[i], fl1, self.LM_max[1], True)
+            almxfl(gc[i], fl2, self.LM_max[1], True)
+        return gc
 
 
     def get_gradient_quad_EBonlysupport(self, it, data=None, data_leg2=None, wflm=None, ivfreslm=None, force_eval=False):
@@ -546,42 +613,96 @@ class LensingGradientSub(GradSub):
 
 
 class BirefringenceGradientSub(GradSub):
+    eb_frame = 'obs'   # NOTE frame of the E/B projection for data_key 'eb': 'obs' (observed, where the mask acts) or 'del' (delensed)
+
     def __init__(self, desc):
         super().__init__(desc)
         config = get_config()
         self.gradient_operator: operator.joint = self._get_operator(desc['sec_operator'])
+        self.data_key = desc.get('data_key', getattr(self.wfivf_filter, 'data_key', None))
+        assert self.data_key is not None, "birefringence gradient needs the data_key (EB-only routing)"
+        self.eb_frame = desc.get('eb_frame', type(self).eb_frame)
+        assert self.eb_frame in ('obs', 'del'), self.eb_frame
+        self.bire_first = desc['sec_operator'].operators[0].ID == 'birefringence'
         # NOTE birefringence acts either on pri or sky alm, depending on if bire comes after lensing.
         # so lm_max_in is either lm_max_pri or lm_max_sky
-        if desc['sec_operator'].operators[0].ID == 'birefringence': # NOTE birefringence acts on pri alm
+        if self.bire_first: # NOTE birefringence acts on pri alm
             self.lm_max = config.lm_max_pri
         elif desc['sec_operator'].operators[0].ID == 'lensing': # NOTE lensing acts on sky alm
             self.lm_max = config.lm_max_sky
+        log.info(f"birefringence gradient: data_key {self.data_key}, legs {'eb' if self.data_key == 'eb' else 'full'}, "
+                 f"EB frame {self.eb_frame if self.data_key == 'eb' else '-'}, operator order {'bire -> lensing' if self.bire_first else 'lensing -> bire'}")
 
-    def get_gradient_quad(self, it, data=None, data_leg2=None, wflm=None, ivfreslm=None):
+    def get_gradient_quad(self, it, data=None, data_leg2=None, wflm=None, ivfreslm=None, legs=None, frame=None, force_eval=False):
         """Quadratic piece of the birefringence gradient.
             g^QD_alpha = 4 Im[ Xbar* . (chain) X^WF ]
+            legs:  'full' (all E/B legs) or 'eb' (B of the IVF leg x E of the WF leg). Default from data_key.
+            frame: 'obs' (observed frame) or 'del' (delensed frame). Default: 'obs' for legs 'full' (the original gradient),
+                   self.eb_frame for legs 'eb'. frame='del' with legs='full' is for the identity test only.
+            force_eval: compute and return without caching (tests)
         """
         if isinstance(it, (list, np.ndarray)):
-            return [self.get_gradient_quad(it_, data, data_leg2, wflm, ivfreslm) for it_ in it]
+            return [self.get_gradient_quad(it_, data, data_leg2, wflm, ivfreslm, legs, frame, force_eval) for it_ in it]
+        legs = legs or ('eb' if self.data_key == 'eb' else 'full')
+        frame = frame or (self.eb_frame if legs == 'eb' else 'obs')
         ctx, _ = get_computation_context()
         idx, idx2 = ctx.idx, ctx.idx2 or ctx.idx
-        data_leg2 = data_leg2 or data
-        if not self.gfield.is_cached(it, type='quad'):
-            wflm = self.wfivf_filter.get_wflm(it, self.data_container.get_data(idx))
-            ivfreslm = np.ascontiguousarray(self.wfivf_filter.get_ivfreslm(it, self.data_container.get_data(idx2), wflm))
-
-            xwfmap = self.gradient_operator.act(wflm, spin=2)[1:]
-            lmax = Alm.getlmax(ivfreslm[0].size, None)
-            ivfmap = self.geom_lib.synthesis(ivfreslm[1:], 2, lmax, lmax, self.sht_tr)
-
-            # NOTE factor 4 here because I have factor 0.5 in the get_ivfreslm at the beam
-            qlms = +4*(+ivfmap[0]*xwfmap[1] - ivfmap[1]*xwfmap[0])
-            qlms = self.geom_lib.adjoint_synthesis(qlms, 0, self.LM_max[0], self.LM_max[1], self.sht_tr)
-
+        if force_eval or not self.gfield.is_cached(it, type='quad'):
+            if wflm is None:
+                wflm = self.wfivf_filter.get_wflm(it, self.data_container.get_data(idx))
+                ivfreslm = np.ascontiguousarray(self.wfivf_filter.get_ivfreslm(it, self.data_container.get_data(idx2), wflm))
+            if np.ndim(wflm) == 1:   # NOTE the it-0 WF may be stored E-only
+                wflm = np.array([np.zeros_like(wflm), wflm, np.zeros_like(wflm)])
+            qlms = self._quad_delensed(wflm, ivfreslm, legs) if frame == 'del' else self._quad_observed(wflm, ivfreslm, legs)
+            if force_eval:
+                return qlms
             self.gfield.cache(qlms, it, type='quad')
         return self.gfield.get_quad(it)
 
+    def _quad_observed(self, wflm, ivfreslm, legs='full'):
+        """Observed frame: IVF map x (chain X^WF) map on the analysis grid. legs='full' is the original gradient."""
+        xwfmap = self.gradient_operator.act(np.copy(wflm), spin=2)[1:]
+        lmax = Alm.getlmax(ivfreslm[0].size, None)
+        if legs == 'eb':
+            ivfreslm = np.copy(ivfreslm); ivfreslm[1] = 0.                                   # (T, E, B): B of the IVF leg
+            eb_wf = np.atleast_2d(self.geom_lib.adjoint_synthesis(np.ascontiguousarray(xwfmap), 2, lmax, lmax, self.sht_tr))
+            eb_wf[1] = 0.                                                                    # E of the remapped WF leg
+            xwfmap = self.geom_lib.synthesis(eb_wf, 2, lmax, lmax, self.sht_tr)
+        ivfmap = self.geom_lib.synthesis(ivfreslm[1:], 2, lmax, lmax, self.sht_tr)
+        # NOTE factor 4 here because I have factor 0.5 in the get_ivfreslm at the beam
+        qmap = +4 * (+ivfmap[0] * xwfmap[1] - ivfmap[1] * xwfmap[0])
+        return self.geom_lib.adjoint_synthesis(qmap, 0, self.LM_max[0], self.LM_max[1], self.sht_tr)
+
+    def _quad_delensed(self, wflm, ivfreslm, legs='eb'):
+        """Delensed frame (operator order birefringence -> lensing: alpha acts on the unlensed CMB):
+            g = 4 Im[ (D^dag Xbar)^* . (R X^WF) ],  D^dag = exact adjoint of the lensing remapping (magnification included).
+            Products on an own Gauss-Legendre grid, exact for (lm_max_pri + lmax_wf + LM_max).
+            legs='eb': B of D^dag Xbar x E of R X^WF."""
+        assert self.bire_first, "delensed-frame route needs operator order birefringence -> lensing"
+        ops = self.wfivf_filter.sec_operator.operators
+        ffi = next(op for op in ops if getattr(op, 'ID', None) == 'lensing').ffi
+        bire = next(op for op in ops if getattr(op, 'ID', None) == 'birefringence')
+        config = get_config()
+        lmax_s, mmax_s = config.lm_max_sky
+        lmax_p, mmax_p = config.lm_max_pri
+        lmax_w = Alm.getlmax(wflm[1].size, None)
+        Lg = int(np.ceil((lmax_p + lmax_w + self.LM_max[0]) / 2)) + 1
+        if getattr(self, '_qgeom_L', None) != Lg:
+            self._qgeom, self._qgeom_L = utils_geom.Geom.get_gl_geometry(Lg), Lg
+        qg = self._qgeom
+        # IVF leg in the delensed frame: D^dag Xbar (sky band -> pri band)
+        eb_del = np.atleast_2d(ffi.lensgclm(np.atleast_2d(ivfreslm[1:]), mmax_s, 2, lmax_p, mmax_p,
+                                            backwards=True, nomagn=False, out_sht_mode='STANDARD'))
+        if legs == 'eb':
+            eb_del = np.copy(eb_del); eb_del[0] = 0.                                          # B of D^dag Xbar
+        Xd = qg.synthesis(eb_del, 2, lmax_p, mmax_p, self.sht_tr)
+        # WF leg in the delensed frame: R X^WF (rotation only, no remapping)
+        rot = np.atleast_2d(bire.act(np.copy(wflm), space_in='alm', space_out='alm'))
+        if legs == 'eb':
+            rot = np.copy(rot); rot[2] = 0.                                                   # E of R X^WF
+        Xw = qg.synthesis(rot[1:], 2, lmax_w, lmax_w, self.sht_tr)
+        qmap = +4 * (+Xd[0] * Xw[1] - Xd[1] * Xw[0])
+        return qg.adjoint_synthesis(qmap, 0, self.LM_max[0], self.LM_max[1], self.sht_tr)
 
     def _get_operator(self, filter_operator):
         return operator.Compound([filter_operator], out='map', sht_tr=self.sht_tr)
-
