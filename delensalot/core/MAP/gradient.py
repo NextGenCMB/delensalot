@@ -311,7 +311,16 @@ class GradSub:
         return self.gfield.get_meanfield(it=it)
 
 
+def derotate_eb(bire, eb):
+    """R^dag on (E, B) alm: rotate the polarization by -beta (current field of the birefringence operator); returns (E, B)."""
+    eb = np.atleast_2d(eb)
+    teb = np.zeros((3,) + eb[0].shape, dtype=complex); teb[1:] = eb
+    return np.atleast_2d(bire.act(teb, adjoint=True, space_in='alm', space_out='alm'))[1:]
+
+
 class LensingGradientSub(GradSub):
+    eb_derotate = True    # NOTE EB-only in the delensed frame: also derotate D^dag Xbar when a birefringence operator acts first (the WF leg eth X^WF is unrotated; exact for a uniform rotation, drops the 2i (eth beta) X^WF term otherwise)
+
     def __init__(self, desc):
         super().__init__(desc)
         config = get_config()
@@ -418,6 +427,9 @@ class LensingGradientSub(GradSub):
         # 1. delensed IVF leg D^dag Xbar (unlensed frame), E/B alm -> spin-2 map on the q grid
         eb_del = np.atleast_2d(ffi.lensgclm(np.atleast_2d(ivfreslm[1:]), mmax_s, 2, lmax_p, mmax_p,
                                             backwards=True, nomagn=nomagn, out_sht_mode='STANDARD'))
+        ops = self.wfivf_filter.sec_operator.operators
+        if self.eb_derotate and ops[0].ID == 'birefringence':
+            eb_del = derotate_eb(ops[0], eb_del)                            # NOTE R^dag D^dag Xbar: unrotated frame
         if legs == 'eb':
             eb_del = np.copy(eb_del); eb_del[0] = 0.                       # NOTE EB-only: B of the delensed IVF leg
         Xd = qg.synthesis(eb_del, 2, lmax_p, mmax_p, self.sht_tr)
@@ -613,7 +625,7 @@ class LensingGradientSub(GradSub):
 
 
 class BirefringenceGradientSub(GradSub):
-    eb_frame = 'obs'   # NOTE frame of the E/B projection for data_key 'eb': 'obs' (observed, where the mask acts) or 'del' (delensed)
+    eb_frame = 'unrot' # NOTE frame of the E/B projection for data_key 'eb': 'obs' (observed, where the mask acts), 'del' (delensed, still rotated) or 'unrot' (delensed and derotated: the frame where the model has no B)
 
     def __init__(self, desc):
         super().__init__(desc)
@@ -622,7 +634,7 @@ class BirefringenceGradientSub(GradSub):
         self.data_key = desc.get('data_key', getattr(self.wfivf_filter, 'data_key', None))
         assert self.data_key is not None, "birefringence gradient needs the data_key (EB-only routing)"
         self.eb_frame = desc.get('eb_frame', type(self).eb_frame)
-        assert self.eb_frame in ('obs', 'del'), self.eb_frame
+        assert self.eb_frame in ('obs', 'del', 'unrot'), self.eb_frame
         self.bire_first = desc['sec_operator'].operators[0].ID == 'birefringence'
         # NOTE birefringence acts either on pri or sky alm, depending on if bire comes after lensing.
         # so lm_max_in is either lm_max_pri or lm_max_sky
@@ -653,7 +665,8 @@ class BirefringenceGradientSub(GradSub):
                 ivfreslm = np.ascontiguousarray(self.wfivf_filter.get_ivfreslm(it, self.data_container.get_data(idx2), wflm))
             if np.ndim(wflm) == 1:   # NOTE the it-0 WF may be stored E-only
                 wflm = np.array([np.zeros_like(wflm), wflm, np.zeros_like(wflm)])
-            qlms = self._quad_delensed(wflm, ivfreslm, legs) if frame == 'del' else self._quad_observed(wflm, ivfreslm, legs)
+            quad = {'obs': self._quad_observed, 'del': self._quad_delensed, 'unrot': self._quad_unrotated}[frame]
+            qlms = quad(wflm, ivfreslm, legs)
             if force_eval:
                 return qlms
             self.gfield.cache(qlms, it, type='quad')
@@ -701,6 +714,39 @@ class BirefringenceGradientSub(GradSub):
         if legs == 'eb':
             rot = np.copy(rot); rot[2] = 0.                                                   # E of R X^WF
         Xw = qg.synthesis(rot[1:], 2, lmax_w, lmax_w, self.sht_tr)
+        qmap = +4 * (+Xd[0] * Xw[1] - Xd[1] * Xw[0])
+        return qg.adjoint_synthesis(qmap, 0, self.LM_max[0], self.LM_max[1], self.sht_tr)
+
+    def _quad_unrotated(self, wflm, ivfreslm, legs='eb'):
+        """Frame of the unlensed, unrotated CMB, where the model has no B (operator order birefringence -> lensing, B pinned):
+            g = 4 Im[ (R^dag D^dag Xbar)^* . X^WF ].
+            legs='full': identical to the other frames (the product is invariant under a common rotation of both legs).
+            legs='eb'  : B of R^dag D^dag Xbar x E of X^WF. Its monopole equals the full gradient (X^WF has no B), whereas
+                         'obs' and 'del' split E/B in the rotated frame and drop -2 alpha sum(Ebar E^WF) (bias on alpha0 ~ alpha0)."""
+        assert self.bire_first, "unrotated-frame route needs operator order birefringence -> lensing"
+        ops = self.wfivf_filter.sec_operator.operators
+        ffi = next(op for op in ops if getattr(op, 'ID', None) == 'lensing').ffi
+        bire = next(op for op in ops if getattr(op, 'ID', None) == 'birefringence')
+        config = get_config()
+        lmax_s, mmax_s = config.lm_max_sky
+        lmax_p, mmax_p = config.lm_max_pri
+        lmax_w = Alm.getlmax(wflm[1].size, None)
+        Lg = int(np.ceil((lmax_p + lmax_w + self.LM_max[0]) / 2)) + 1
+        if getattr(self, '_qgeom_L', None) != Lg:
+            self._qgeom, self._qgeom_L = utils_geom.Geom.get_gl_geometry(Lg), Lg
+        qg = self._qgeom
+        # IVF leg: D^dag Xbar (sky band -> pri band), then R^dag (rotation by -beta)
+        eb_del = np.atleast_2d(ffi.lensgclm(np.atleast_2d(ivfreslm[1:]), mmax_s, 2, lmax_p, mmax_p,
+                                            backwards=True, nomagn=False, out_sht_mode='STANDARD'))
+        eb_un = derotate_eb(bire, eb_del)
+        if legs == 'eb':
+            eb_un = np.copy(eb_un); eb_un[0] = 0.                                            # B of R^dag D^dag Xbar
+        Xd = qg.synthesis(eb_un, 2, lmax_p, mmax_p, self.sht_tr)
+        # WF leg: X^WF itself (unlensed, unrotated)
+        wf = np.copy(wflm[1:])
+        if legs == 'eb':
+            wf[1] = 0.                                                                       # E of X^WF
+        Xw = qg.synthesis(wf, 2, lmax_w, lmax_w, self.sht_tr)
         qmap = +4 * (+Xd[0] * Xw[1] - Xd[1] * Xw[0])
         return qg.adjoint_synthesis(qmap, 0, self.LM_max[0], self.LM_max[1], self.sht_tr)
 
