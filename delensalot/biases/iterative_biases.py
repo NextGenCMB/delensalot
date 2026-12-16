@@ -273,6 +273,11 @@ def compute_filter_cls(
     if qe_key == 'p':
         fals['te'] = np.copy(cls_cmb_filt['te'][:lmax + 1])
         dat_cls['te'] = np.copy(cls_cmb_dat['te'][:lmax + 1])
+        # T and E are filtered jointly only where both are observed. This must be done before the inversion,
+        # otherwise the modes cut from one field leak into the estimator through the TE filter of the other
+        for cl_te in [fals['te'], dat_cls['te']]:
+            cl_te[:max(lmin_t, lmin_e)] = 0.0
+            cl_te[min(lmax_t, lmax_e) + 1:] = 0.0
     
     # Invert to get inverse-variance filter
     fals = utils.cl_inverse(fals)
@@ -328,6 +333,7 @@ def compute_n1(
 ) -> Union[np.ndarray, Tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """
     Compute N1 bias using FFT method.
+    This is a flat sky computation so don't expect it to be accurate at low multipoles.
     
     Args:
         qe_key: Estimator key.
@@ -346,8 +352,8 @@ def compute_n1(
     assert lmax_qlm <= lmax_box, "lmax_qlm must be <= lmax_box"
     lib = n1_fft.n1_fft(fals, cls_w, cls_f, np.copy(cl_pp), lminbox=lmin_box, lmaxbox=lmax_box)
     
-    # Sample N1 at multipoles divisible by 50
-    n1_Ls = np.arange(50, (lmax_qlm // 50) * 50 + 50, 50)
+    # Sample N1 at multipoles divisible by 50, and at a few lower ones (the spline below is zero outside the sampled range)
+    n1_Ls = np.concatenate([[2, 5, 10, 20, 30, 40], np.arange(50, (lmax_qlm // 50) * 50 + 50, 50)])
     
     if not return_matrix:
         n1_values = np.array([lib.get_n1(qe_key, L, do_n1mat=False) for L in n1_Ls])
@@ -422,6 +428,7 @@ def compute_n0_n1(
     return_n1_matrix: bool = False,
     cls_resp_filt: Optional[ClsDict] = None,
     cls_resp_dat: Optional[ClsDict] = None,
+    cls_weight: Optional[ClsDict] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Compute N0 and N1 biases for the quadratic estimator.
@@ -440,6 +447,8 @@ def compute_n0_n1(
             Defaults to cls_cmb_filt.
         cls_resp_dat: CMB spectra entering the true response and the N1 response spectra,
             e.g. gradient-lensed spectra. Defaults to cls_cmb_dat.
+        cls_weight: CMB spectra entering the QE weights, e.g. gradient-lensed spectra.
+            Defaults to cls_cmb_filt.
 
     Returns:
         Tuple of (N0, N1, response_fid, response_true).
@@ -464,6 +473,8 @@ def compute_n0_n1(
         cls_resp_dat = cls_cmb_dat
     else:
         cls_f = cut_cmb_cls(cls_resp_dat, lmin_ivf, lmax_ivf)
+    if cls_weight is not None:
+        cls_w = cut_cmb_cls(cls_weight, lmin_ivf, lmax_ivf)
 
     # Compute inverse-variance filtered spectra
     cls_ivfs_arr = utils.cls_dot([fals, dat_cls, fals])
@@ -518,6 +529,7 @@ def compute_delensed_cls(
     lmin_box: int = 50,
     lmax_box: int = 5000,
     grad_cls: Optional[Callable[[np.ndarray], ClsDict]] = None,
+    grad_weights: bool = False,
 ) -> Tuple[List[ClsDict], List[ClsDict]]:
     """
     Compute iteratively delensed power spectra.
@@ -542,6 +554,7 @@ def compute_delensed_cls(
         grad_cls: Maps the residual lensing spectrum C_L^pp of an iteration to gradient-lensed CMB spectra.
             If given, these replace the partially delensed spectra in the response (hence in the N0 setting
             the next iteration's delensing efficiency) and as N1 response spectra.
+        grad_weights: Use the grad_cls spectra in the QE weights as well (no effect without grad_cls).
 
     Returns:
         Tuple of (fiducial_delensed_cls_list, true_delensed_cls_list).
@@ -622,6 +635,8 @@ def compute_delensed_cls(
 
         if grad_cls is not None:
             cls_f = cut_cmb_cls(grad_cls(cls_plen_true['pp']), lmin_ivf, lmax_ivf)
+            if grad_weights:
+                cls_w = cut_cmb_cls(grad_cls(cls_plen_fid['pp']), lmin_ivf, lmax_ivf)
 
         n_gg = compute_n0(qe_key, cls_w, cls_ivfs, lmax, lmax_delens)
         r_gg_true = compute_response(qe_key, lmax, cls_w, cls_f, fal, lmax_delens)
@@ -631,7 +646,7 @@ def compute_delensed_cls(
         if include_n1:
             N1_unbiased = compute_n1(
                 qe_key, fal, cls_w, cls_f, cls_plen_true['pp'],
-                lmax_delens, r_gg_true, lmin_box=lmin_t, lmax_box=lmax_box
+                lmax_delens, r_gg_true, lmin_box=lmin_box, lmax_box=lmax_box
             )
         else:
             N1_unbiased = np.zeros(lmax_delens + 1)
@@ -713,6 +728,8 @@ class IterativeBiases:
         lmax_delens: Maximum lensing multipole removed by the delensing (default: the largest of lmax_ivf),
             see compute_delensed_cls. To predict the biases of an actual MAP reconstruction, set it to the
             maximum multipole of the reconstructed lensing field.
+        use_grad_weights: Use the gradient-lensed spectra in the QE weights as well, wherever use_grad_cls
+            (required) uses them in the responses. By default the weights are the lensed spectra.
 
     Example:
         >>> biases = IterativeBiases(
@@ -739,12 +756,16 @@ class IterativeBiases:
         lmin_box: int = 50,
         lmax_box: int = 5000,
         lmax_delens: Optional[int] = None,
+        use_grad_weights: bool = False,
     ):
+        if use_grad_weights and not use_grad_cls:
+            raise ValueError("use_grad_weights requires use_grad_cls=True")
         self.config = (nlev_t, nlev_p, beam_fwhm, lmin_ivf, lmax_ivf, lmax_qlm)
         self.cls_unl_fid = cls_unl_fid
         self.lmax_qlm = lmax_qlm
         self.verbose = verbose
         self.use_grad_cls = use_grad_cls
+        self.use_grad_weights = use_grad_weights
         self.lmin_box = lmin_box
         self.lmax_box = lmax_box
 
@@ -1008,6 +1029,7 @@ class IterativeBiases:
             lmin_ivf, lmax_ivf, lmax_qlm,
             lmin_box=self.lmin_box, lmax_box=self.lmax_box,
             cls_resp_filt=grad_fid, cls_resp_dat=grad_true,
+            cls_weight=grad_fid if self.use_grad_weights else None,
         )
 
     def get_delensed_cls(
@@ -1029,7 +1051,8 @@ class IterativeBiases:
             cls_unl_true: True unlensed spectra.
             cls_noise_true: True noise spectra.
             version: wN1 includes N1 in all iterations; wE includes imperfect knowledge of E in iterations;
-                wG uses gradient-lensed spectra in the responses of all iterations (requires use_grad_cls)
+                wG uses gradient-lensed spectra in the responses of all iterations (requires use_grad_cls),
+                and in their QE weights if use_grad_weights
             filename: Cache filename.
             recache: Force recomputation.
 
@@ -1054,6 +1077,8 @@ class IterativeBiases:
             filename = f"delcls_{qe_key}_it{itrmax}_{hash_noise}{hash_unl}"
             if version:
                 filename = f"v{version}_{filename}"
+            if include_grad and self.use_grad_weights:
+                filename = f"gradw_{filename}"
         
         # Check cache
         fn_fid = f"{filename}_fid"
@@ -1076,6 +1101,7 @@ class IterativeBiases:
             lmin_box=self.lmin_box,
             lmax_box=self.lmax_box,
             grad_cls=(lambda clpp: self._grad_cls({'pp': clpp})) if include_grad else None,
+            grad_weights=self.use_grad_weights,
         )
         
         # Cache
@@ -1108,6 +1134,8 @@ class IterativeBiases:
             filename = f"v{version}_{filename}"
         if self.use_grad_cls:
             filename = f"gradcls_{filename}"
+        if self.use_grad_weights:
+            filename = f"gradw_{filename}"
         
         return filename
     

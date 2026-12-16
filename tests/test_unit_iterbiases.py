@@ -104,9 +104,9 @@ class GradClsResponse(unittest.TestCase):
         cls.cls_len["pp"] = cls.cls_unl["pp"]
         cls.noise = ib.build_noise_cls(NLEV_T, NLEV_P, BEAM_FWHM, LMAX_IVF, LMIN_IVF, LMIN_IVF, LMIN_IVF)
 
-    def _ref(self, qe_key, cls_resp):
+    def _ref(self, qe_key, cls_resp, cls_weight=None):
         return n0s.get_N0(beam_fwhm=BEAM_FWHM, nlev_t=NLEV_T, nlev_p=NLEV_P, lmax_CMB=LMAX_IVF, lmin_CMB=LMIN_IVF,
-                          lmax_out=LMAX_QLM, cls_filt=self.cls_len, cls_weight=self.cls_len, cls_sky=self.cls_len,
+                          lmax_out=LMAX_QLM, cls_filt=self.cls_len, cls_weight=cls_weight or self.cls_len, cls_sky=self.cls_len,
                           cls_len=cls_resp)[0][qe_key]
 
     def test_compute_n0_n1_resp_cls(self):
@@ -149,6 +149,46 @@ class GradClsResponse(unittest.TestCase):
         with self.assertRaises(ValueError):
             itb_len.get_n0_n1("p_p", 1, version="wG")
 
+    def test_grad_weights(self):
+        """use_grad_weights: iteration 0 matches get_N0 with gradient spectra in the weights and the response."""
+        args = (NLEV_T, NLEV_P, BEAM_FWHM, LMIN_IVF, LMAX_IVF, LMAX_QLM, self.cls_unl)
+        itb = ib.IterativeBiases(*args, use_grad_cls=True, use_grad_weights=True)
+        itb_lenw = ib.IterativeBiases(*args, use_grad_cls=True)
+        sl = slice(2, LMAX_QLM + 1)
+        for qe_key in ["ptt", "p_p", "p"]:
+            for itr, version in [(0, ""), (1, ""), (1, "wG")]:
+                N0, _, r_fid, _ = itb.get_n0_n1(qe_key, itr, version=version)
+                # same spectra in weights and response, and data matching the filters: optimal QE, N0 = 1 / R
+                np.testing.assert_allclose(N0[sl] * r_fid[sl], 1., rtol=1e-5, err_msg=f"{qe_key} it {itr} {version}")
+            N0, N0_lenw = itb.get_n0_n1(qe_key, 0)[0], itb_lenw.get_n0_n1(qe_key, 0)[0]
+            self.assertTrue(np.all(N0[sl] <= N0_lenw[sl] * (1 + 1e-6)), qe_key)  # optimal weights: lowest N0
+            if qe_key != "p":
+                ref = self._ref(qe_key, self.cls_grad, cls_weight=self.cls_grad)
+                np.testing.assert_allclose(N0[sl], ref[sl], rtol=1e-3, err_msg=qe_key)
+        with self.assertRaises(ValueError):
+            ib.IterativeBiases(*args, use_grad_weights=True)
+
+    def test_unequal_T_E_cuts(self):
+        """'p' with different multipole cuts in T and E: no T-E mixing in the filters outside the common range."""
+        for lmins, lmaxs in [((100, 10, 10), (1000, LMAX_IVF, LMAX_IVF)), ((10, 100, 10), (LMAX_IVF, 1000, LMAX_IVF))]:
+            noise = ib.build_noise_cls(NLEV_T, NLEV_P, BEAM_FWHM, LMAX_IVF, 1, 1, 1)
+            fals = ib.compute_filter_cls("p", self.cls_len, self.cls_len, noise, noise, lmins, lmaxs)[0]
+            common = np.zeros(LMAX_IVF + 1, dtype=bool)
+            common[max(lmins[:2]):min(lmaxs[:2]) + 1] = True
+            self.assertTrue(np.all(fals["te"][~common] == 0.))
+            self.assertTrue(np.all(fals["te"][common][:100] != 0.))
+            for i, k in enumerate(["tt", "ee"]):
+                only = ~common & (np.arange(LMAX_IVF + 1) >= lmins[i]) & (np.arange(LMAX_IVF + 1) <= lmaxs[i])
+                tot = self.cls_len[k][:LMAX_IVF + 1] + noise[k]
+                np.testing.assert_allclose(fals[k][only], 1. / tot[only], rtol=1e-8, err_msg=k)
+            # optimal QE, N0 = 1 / R. Same lmin here: the QE weights drop TE below the largest lmin, which is
+            # slightly suboptimal (N0 * R - 1 of a few 1e-4) when the T and E lmins differ
+            N0, _, r_fid, _ = ib.compute_n0_n1("p", self.cls_len, self.cls_len, noise, noise, 10, lmaxs, LMAX_QLM,
+                                               cls_resp_filt=self.cls_grad, cls_resp_dat=self.cls_grad,
+                                               cls_weight=self.cls_grad)
+            sl = slice(2, LMAX_QLM + 1)
+            np.testing.assert_allclose(N0[sl] * r_fid[sl], 1., rtol=1e-5)
+
     def test_cache_filenames(self):
         itb = ib.IterativeBiases(NLEV_T, NLEV_P, BEAM_FWHM, LMIN_IVF, LMAX_IVF, LMAX_QLM, self.cls_unl)
         fn = lambda version: itb._generate_cache_filename("p_p", 3, itb.cls_unl_fid, itb.cls_noise_fid, version)
@@ -157,6 +197,8 @@ class GradClsResponse(unittest.TestCase):
         itb.use_grad_cls = True
         self.assertEqual(fn(""), "gradcls_n0n1_ref_p_p_it3")
         self.assertEqual(fn("wG"), "gradcls_vwG_n0n1_ref_p_p_it3")
+        itb.use_grad_weights = True
+        self.assertEqual(fn(""), "gradw_gradcls_n0n1_ref_p_p_it3")
 
 
 @mock.patch.object(ib, "compute_n1", _zero_n1)
