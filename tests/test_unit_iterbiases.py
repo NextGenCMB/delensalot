@@ -7,7 +7,10 @@ numerical precision, with and without imperfect E-mode knowledge in the delensin
 E.g.,
     python3 -m unittest test_unit_iterbiases
 """
+import contextlib
+import io
 import os
+import tempfile
 import unittest
 import warnings
 from unittest import mock
@@ -134,7 +137,7 @@ class GradClsResponse(unittest.TestCase):
     def test_grad_cls_in_iterations(self):
         """version 'wG': the delensing efficiency of iteration 1 uses the gradient-normalised N0 of iteration 0."""
         itb = ib.IterativeBiases(NLEV_T, NLEV_P, BEAM_FWHM, LMIN_IVF, LMAX_IVF, LMAX_QLM, self.cls_unl,
-                                 use_grad_cls=True)
+                                 use_grad_cls=True, lmax_delens=LMAX_QLM)
         sl = slice(2, LMAX_QLM + 1)
         clpp = self.cls_unl["pp"][sl]
         for version in ["", "wG"]:
@@ -154,6 +157,65 @@ class GradClsResponse(unittest.TestCase):
         itb.use_grad_cls = True
         self.assertEqual(fn(""), "gradcls_n0n1_ref_p_p_it3")
         self.assertEqual(fn("wG"), "gradcls_vwG_n0n1_ref_p_p_it3")
+
+
+@mock.patch.object(ib, "compute_n1", _zero_n1)
+class LmaxDelens(unittest.TestCase):
+    """lmax_qlm only sets the range of the outputs, lmax_delens that of the delensing."""
+
+    @classmethod
+    def setUpClass(cls):
+        path = os.path.join(os.path.dirname(plancklens.__file__), "data", "cls",
+                            "FFP10_wdipole_lenspotentialCls.dat")
+        cls.cls_unl = pl_utils.camb_clfile(path)
+
+    def _itb(self, lmax_qlm=LMAX_QLM, lmax_ivf=LMAX_IVF, **kwargs):
+        return ib.IterativeBiases(NLEV_T, NLEV_P, BEAM_FWHM, LMIN_IVF, lmax_ivf, lmax_qlm, self.cls_unl, **kwargs)
+
+    def test_lmax_qlm_is_output_only(self):
+        lmax_low = LMAX_IVF // 2  # below lmax_ivf
+        low, high = self._itb(lmax_low), self._itb(LMAX_QLM)
+        for dels_low, dels_high in zip(low.get_delensed_cls("p_p", 2), high.get_delensed_cls("p_p", 2)):
+            for cls_low, cls_high in zip(dels_low, dels_high):
+                for k in cls_high:
+                    np.testing.assert_array_equal(cls_low[k], cls_high[k], err_msg=k)
+        res_low, res_high = low.get_n0_n1("p_p", 2), high.get_n0_n1("p_p", 2)
+        self.assertEqual(res_low.shape, (4, lmax_low + 1))
+        self.assertEqual(res_high.shape, (4, LMAX_QLM + 1))
+        # plancklens' N0 and responses depend on their output lmax at the 5e-6 level at L = 2
+        np.testing.assert_allclose(res_low[:, 2:], res_high[:, 2:lmax_low + 1], rtol=1e-5)
+
+    def test_lmax_delens_cuts_delensing(self):
+        clpp = self.cls_unl["pp"]
+        lmax_cut = LMAX_IVF // 2
+        bb = {}
+        for lmax_delens, lmax_expected in [(None, LMAX_IVF), (lmax_cut, lmax_cut)]:
+            res = self._itb(lmax_delens=lmax_delens).get_delensed_cls("p_p", 1)[1][1]
+            bb[lmax_expected] = res["bb"][LMIN_IVF:LMAX_IVF + 1]
+            self.assertTrue(np.all(res["pp"][2:lmax_expected + 1] < clpp[2:lmax_expected + 1] * (1 - 1e-6)))
+            np.testing.assert_allclose(res["pp"][lmax_expected + 1:], clpp[lmax_expected + 1:], rtol=1e-12)
+        self.assertTrue(np.all(bb[lmax_cut] > bb[LMAX_IVF]))  # fewer lenses removed, more residual B
+
+    def test_default_is_largest_lmax_ivf(self):
+        self.assertEqual(self._itb(lmax_ivf=(1000, 1500, 1200)).lmax_delens, 1500)
+
+    def test_n1_box(self):
+        """lmax_box only limits lmax_delens if N1 enters the iterations."""
+        itb = self._itb(lmax_qlm=500, lmax_box=1000)
+        itb.get_delensed_cls("p_p", 0)
+        with self.assertRaises(AssertionError):
+            itb.get_delensed_cls("p_p", 0, version="wN1")
+
+    def test_cache_hash(self):
+        """A cache directory is only reused with the same settings."""
+        with tempfile.TemporaryDirectory() as lib_dir:
+            self._itb(lib_dir=lib_dir)
+            self._itb(lib_dir=lib_dir, lmax_delens=LMAX_IVF)  # same as the default
+            for changed in [dict(lmax_delens=LMAX_QLM), dict(lmin_box=20), dict(lmax_box=4000),
+                            dict(lmax_ivf=(LMAX_IVF - 500, LMAX_IVF, LMAX_IVF), lmax_delens=LMAX_IVF)]:
+                with self.subTest(changed), contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(AssertionError):
+                        self._itb(lib_dir=lib_dir, **changed)
 
 
 if __name__ == "__main__":

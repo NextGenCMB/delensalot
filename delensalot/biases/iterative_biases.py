@@ -512,7 +512,7 @@ def compute_delensed_cls(
     cls_noise_true: ClsDict,
     lmin_ivf: LminType,
     lmax_ivf: LmaxType,
-    lmax_qlm: int,
+    lmax_delens: Optional[int] = None,
     include_n1: bool = False,
     include_E_noise: bool = False,
     lmin_box: int = 50,
@@ -534,7 +534,9 @@ def compute_delensed_cls(
         cls_noise_true: True noise spectra.
         lmin_ivf: Minimum multipole(s).
         lmax_ivf: Maximum multipole(s).
-        lmax_qlm: Maximum lensing multipole.
+        lmax_delens: Maximum lensing multipole removed by the delensing: the delensing efficiency rho^2_L is
+            zero above it. Defaults to the largest of lmax_ivf, above which the lenses are reconstructed too
+            poorly for their delensing to matter.
         include_n1: Include N1 in iterations.
         include_E_noise: Include imperfect E-mode knowledge.
         grad_cls: Maps the residual lensing spectrum C_L^pp of an iteration to gradient-lensed CMB spectra.
@@ -548,8 +550,11 @@ def compute_delensed_cls(
     lmax_t, lmax_e, lmax_b = parse_lmax(lmax_ivf)
     lmax = max(lmax_t, lmax_e, lmax_b)
     
-    llp2 = ell_prefactor(lmax_qlm)
-    assert lmax_qlm >= lmax, "lmax_qlm must be >= lmax of CMB spectra, to make sure that we can delens all multipoles used in the CMB"
+    if lmax_delens is None:
+        lmax_delens = lmax
+    if include_n1:
+        assert lmax_delens <= lmax_box, f"N1 in the iterations needs lmax_delens ({lmax_delens}) <= lmax_box ({lmax_box})"
+    llp2 = ell_prefactor(lmax_delens)
     # Compute fully lensed spectra
     cls_len_fid = compute_lensed_cls(cls_unl_fid)
     if cls_unl_true is cls_unl_fid:
@@ -572,9 +577,9 @@ def compute_delensed_cls(
             rho_sqd = 0.0
         else:
             rho_sqd = np.zeros(len(cldd_true))
-            noise_total = llp2 * (N0_unbiased[:lmax_qlm + 1] + N1_unbiased[:lmax_qlm + 1])
-            rho_sqd[:lmax_qlm + 1] = cldd_true[:lmax_qlm + 1] * utils.cli(
-                cldd_true[:lmax_qlm + 1] + noise_total
+            noise_total = llp2 * (N0_unbiased[:lmax_delens + 1] + N1_unbiased[:lmax_delens + 1])
+            rho_sqd[:lmax_delens + 1] = cldd_true[:lmax_delens + 1] * utils.cli(
+                cldd_true[:lmax_delens + 1] + noise_total
             )
         
         if include_E_noise:
@@ -618,18 +623,18 @@ def compute_delensed_cls(
         if grad_cls is not None:
             cls_f = cut_cmb_cls(grad_cls(cls_plen_true['pp']), lmin_ivf, lmax_ivf)
 
-        n_gg = compute_n0(qe_key, cls_w, cls_ivfs, lmax, lmax_qlm)
-        r_gg_true = compute_response(qe_key, lmax, cls_w, cls_f, fal, lmax_qlm)
+        n_gg = compute_n0(qe_key, cls_w, cls_ivfs, lmax, lmax_delens)
+        r_gg_true = compute_response(qe_key, lmax, cls_w, cls_f, fal, lmax_delens)
         N0_unbiased = n_gg * utils.cli(r_gg_true ** 2)
 
         # Compute N1 if requested
         if include_n1:
             N1_unbiased = compute_n1(
                 qe_key, fal, cls_w, cls_f, cls_plen_true['pp'],
-                lmax_qlm, r_gg_true, lmin_box=lmin_t, lmax_box=lmax_box
+                lmax_delens, r_gg_true, lmin_box=lmin_t, lmax_box=lmax_box
             )
         else:
-            N1_unbiased = np.zeros(lmax_qlm + 1)
+            N1_unbiased = np.zeros(lmax_delens + 1)
         
         delcls_fid.append(cls_plen_fid)
         delcls_true.append(cls_plen_true)
@@ -692,7 +697,8 @@ class IterativeBiases:
         beam_fwhm: Beam FWHM in arcminutes.
         lmin_ivf: Minimum CMB multipole (int or 3-tuple for T, E, B).
         lmax_ivf: Maximum CMB multipole (int or 3-tuple for T, E, B).
-        lmax_qlm: Maximum lensing multipole.
+        lmax_qlm: Maximum lensing multipole of the returned biases and responses. Does not affect the
+            delensing, see lmax_delens.
         cls_unl_fid: Fiducial unlensed CMB spectra.
         cls_noise_fid: Fiducial noise spectra (optional).
         lib_dir: Directory for caching results (optional).
@@ -703,6 +709,10 @@ class IterativeBiases:
             spectrum is the residual one. By default they enter at the last iteration only, and the delensing
             efficiencies within the iterations use lensed-spectra responses; add 'wG' to the version to use
             them at every iteration.
+        lmin_box, lmax_box: Multipole range of the flat-sky box in which N1 is computed.
+        lmax_delens: Maximum lensing multipole removed by the delensing (default: the largest of lmax_ivf),
+            see compute_delensed_cls. To predict the biases of an actual MAP reconstruction, set it to the
+            maximum multipole of the reconstructed lensing field.
 
     Example:
         >>> biases = IterativeBiases(
@@ -728,6 +738,7 @@ class IterativeBiases:
         use_grad_cls: bool = False,
         lmin_box: int = 50,
         lmax_box: int = 5000,
+        lmax_delens: Optional[int] = None,
     ):
         self.config = (nlev_t, nlev_p, beam_fwhm, lmin_ivf, lmax_ivf, lmax_qlm)
         self.cls_unl_fid = cls_unl_fid
@@ -741,6 +752,7 @@ class IterativeBiases:
         lmin_t, lmin_e, lmin_b = parse_lmin(lmin_ivf)
         lmax_t, lmax_e, lmax_b = parse_lmax(lmax_ivf)
         lmax = max(lmax_t, lmax_e, lmax_b)
+        self.lmax_delens = lmax if lmax_delens is None else lmax_delens
         
         if verbose:
             print(f"lmin: T={lmin_t}, E={lmin_e}, B={lmin_b}")
@@ -820,6 +832,11 @@ class IterativeBiases:
             'cls_unl_fid': self.cls_unl_fid,
             'cls_noise_fid': self.cls_noise_fid,
             'lmax_qlm': self.lmax_qlm,
+            'lmax_delens': int(self.lmax_delens),
+            'lmin_ivf': tuple(int(l) for l in parse_lmin(self.config[3])),
+            'lmax_ivf': tuple(int(l) for l in parse_lmax(self.config[4])),
+            'lmin_box': int(self.lmin_box),
+            'lmax_box': int(self.lmax_box),
         }
     
     def get_n0_n1(
@@ -1022,7 +1039,7 @@ class IterativeBiases:
         include_grad = 'wG' in version
         if include_grad and not self.use_grad_cls:
             raise ValueError("version 'wG' (gradient spectra in the iterations) requires use_grad_cls=True")
-        _, _, _, lmin_ivf, lmax_ivf, lmax_qlm = self.config
+        _, _, _, lmin_ivf, lmax_ivf, _ = self.config
         lmax = max(parse_lmax(lmax_ivf))
         
         if cls_unl_true is None:
@@ -1053,7 +1070,7 @@ class IterativeBiases:
             qe_key, itrmax,
             self.cls_unl_fid, cls_unl_true,
             self.cls_noise_fid, cls_noise_true,
-            lmin_ivf, lmax_ivf, lmax_qlm,
+            lmin_ivf, lmax_ivf, self.lmax_delens,
             include_n1=include_n1,
             include_E_noise=include_E,
             lmin_box=self.lmin_box,
