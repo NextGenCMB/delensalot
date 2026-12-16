@@ -145,7 +145,10 @@ Questions, bug reports and pull requests are very welcome. Please open issues an
 
 - S. Belkner, J. Carron, *De-lensing cosmic birefringence with joint reconstruction* (2026), [arXiv:2611.03761](https://arxiv.org/abs/2611.03761)
 - L. Legrand, B. Sherwin, A. Challinor, J. Carron, G. S. Farren, *An iterative CMB lensing estimator minimizing instrumental noise bias*, [Phys. Rev. D (2025)](https://doi.org/10.1103/8kt3-d8z6), [arXiv:2506.20667](https://arxiv.org/abs/2506.20667)
-- S. Belkner, *Maximum a-posteriori Lensing Reconstruction for CMB Science*, PhD thesis, University of Geneva (2024), [doi:10.13097/archive-ouverte/unige:181650](https://doi.org/10.13097/archive-ouverte/unige:181650)
+- O. Darwish, S. Belkner, L. Legrand, J. Carron, G. Fabbian, *Non-Gaussian deflections in iterative optimal CMB lensing reconstruction*, [Phys. Rev. D (2024)](https://doi.org/10.1103/PhysRevD.110.103520), [arXiv:2407.00228](https://arxiv.org/abs/2407.00228)
 - S. Belkner, J. Carron, L. Legrand, et al., *CMB-S4: Iterative internal delensing and r constraints*, [ApJ (2024)](https://iopscience.iop.org/article/10.3847/1538-4357/ad2351), [arXiv:2310.06729](https://arxiv.org/abs/2310.06729)
+- L. Legrand, J. Carron, *Robust and efficient CMB lensing power spectrum from polarization surveys* (2023), [arXiv:2304.02584](https://arxiv.org/abs/2304.02584)
+- L. Legrand, J. Carron, *Lensing power spectrum of the Cosmic Microwave Background with deep polarization experiments*, [Phys. Rev. D (2022)](https://doi.org/10.1103/PhysRevD.105.123519), [arXiv:2112.05764](https://arxiv.org/abs/2112.05764)
+- O. Darwish, *Optimal joint reconstruction from CMB observations: Application to cosmic birefringence, patchy reionization, and CMB lensing*, [Phys. Rev. D (2025)](https://doi.org/10.1103/tsff-hz9m), [arXiv:2503.03682](https://arxiv.org/abs/2503.03682)
 
 Used delensalot in a paper? Let us know, and we add it here.
