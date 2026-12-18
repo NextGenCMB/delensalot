@@ -538,6 +538,7 @@ class cpp_sims_lib:
         Results with cls_noise_fid are cached in a subdirectory of lib_dir labelled by the noise hash.
         With use_grad_cls (default: that of the instance), N0 and N1 are normalised with gradient-lensed
         spectra (see IterativeBiases).
+        The delensing goes up to the lmax_qlm of the param file, as in the MAP iterations.
         """
         if use_grad_cls is None:
             use_grad_cls = self.use_grad_cls
@@ -547,7 +548,7 @@ class cpp_sims_lib:
             lib_dir = opj(lib_dir, 'nlfid_' + compute_hash(cls_noise_fid, lmax, ['tt', 'ee', 'bb'])[:10])
         return IterativeBiases(self.param.nlev_t, self.param.nlev_p, self.param.beam, lmin_ivf, self.param.lmax_ivf,
                                self.param.lmax_qlm, self.param.cls_unl, cls_noise_fid, lib_dir,
-                               use_grad_cls=use_grad_cls)
+                               use_grad_cls=use_grad_cls, lmax_delens=self.param.lmax_qlm)
 
     def get_N0_N1_iter(self, itermax=15, version='', recache=False, normalize=True, use_grad_cls=None):
         """
