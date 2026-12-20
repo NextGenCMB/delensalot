@@ -37,6 +37,29 @@ def _extend_cl(cl, lmax):
     ret[:min(len(cl), lmax+1)]= np.copy(cl[:min(len(cl), lmax+1)])
     return ret
 
+def lensing_taper(data_term, band, lmax, clpp, lstep=10, nphi=2000):
+    """Weight of the data term above the data band: t(l0) = sum_{l' <= band} frac(l0 -> l') D_l' / D_l0.
+
+    Above the band (lm_max_sky) an unlensed E mode is tied to the data only through the part of its power that lensing moves
+    into the band. frac(l0 -> l') is the first-order flat-sky lensed-spectrum kernel (E -> E, cos^2 2phi) with the fiducial
+    C_L^phiphi. t = 1 at l <= band. Computed on a grid of l0 (every lstep) and interpolated in log."""
+    t = np.ones(lmax + 1, dtype=float)
+    if lmax <= band:
+        return t
+    cpp = np.asarray(clpp, dtype=float)
+    phi = np.linspace(0., 2. * np.pi, nphi, endpoint=False)
+    dph, cph, c2 = phi[1] - phi[0], np.cos(phi), np.cos(2. * phi) ** 2
+    lp = np.arange(2, band + 1)
+    L0 = np.unique(np.append(np.arange(band + 1, lmax + 1, lstep), lmax))
+    t0 = np.empty(L0.size)
+    for i, l0 in enumerate(L0):
+        Lv = np.sqrt(np.maximum(lp[:, None] ** 2 + l0 ** 2 - 2. * l0 * lp[:, None] * cph[None, :], 0.))
+        Li = np.minimum(Lv.astype(int), cpp.size - 1)
+        k = l0 / (2. * np.pi) ** 2 * np.sum(((lp[:, None] * l0 * cph[None, :] - l0 ** 2) ** 2) * cpp[Li] * c2[None, :] * (Lv >= 2), 1) * dph
+        t0[i] = np.sum(lp * k / l0 * data_term[lp]) / data_term[l0]
+    t[band + 1:] = np.exp(np.interp(np.arange(band + 1, lmax + 1), L0, np.log(np.maximum(t0, 1e-300))))
+    return t
+
 def zeroed_copy(d):
     """Return a deep copy of dict with same structure, but all arrays replaced by zeros of same shape."""
     out = {}
@@ -74,6 +97,9 @@ class Filter_3d:
         self.ivfres_field = field.Filter(filterfield_desc('ivfres', self.libdir))
         self.wf_field: field.Filter = field.Filter(filterfield_desc('wf', self.libdir))
 
+        self.precond_taper = filter_desc.get('precond_taper', None)   # None = off; else a factor, 1.0 nominal
+        self.clpp = filter_desc.get('clpp', None)
+        self._taper_cache = {}
         self.mchain = cg.ConjugateGradient(self.preconditioner_op, self.chain_descr, self.cls_filt)
         self.nobire = False
         self.nocurl = False
@@ -308,6 +334,19 @@ class Filter_3d:
             nlm[2] = np.zeros_like(nlm[1],dtype=complex)
         return nlm
 
+    def _get_precond_taper(self, data_term, band, lmax):
+        if self.precond_taper is None or lmax <= band:
+            return 1.
+        key = (int(band), int(lmax), float(self.precond_taper))
+        if self._taper_cache.get('key') != key:
+            if self.clpp is None:
+                raise ValueError("precond_taper needs the fiducial C^phiphi: filter_desc['clpp'] is missing (cls_unl has no 'pp'?)")
+            t = lensing_taper(data_term, band, lmax, self.clpp)
+            t[band + 1:] = np.clip(float(self.precond_taper) * t[band + 1:], 0., 1.)
+            self._taper_cache = {'key': key, 't': t}
+            sel = [l for l in (band + 1, band + 25, band + 75, band + 175, lmax) if l <= lmax]
+            log.info(f"precond_taper x{self.precond_taper}: band {band}, lmax {lmax}, t at {sel} = {[round(float(t[l]), 4) for l in sel]}")
+        return self._taper_cache['t']
 
     @log_on_start(logging.DEBUG, " ---- preconditioner_op", logger=log)
     @log_on_end(logging.DEBUG, " done ---- preconditioner_op", logger=log)
@@ -350,7 +389,9 @@ class Filter_3d:
         ninv_ftebl = self.inv_operator.get_ftebl(self.beam_operator.transferfunction)
         ninv_ftl = _extend_pos_spline(ninv_ftebl[0], lmax_pri_, "ninv_ftl")  # length lmax+1
         ninv_fel = _extend_pos_spline(ninv_ftebl[1], lmax_pri_, "ninv_fel")
+        ninv_fel = ninv_fel * self._get_precond_taper(ninv_fel, len(ninv_ftebl[1]) - 1, lmax_pri_)
         ninv_fbl = _extend_pos_spline(ninv_ftebl[2], lmax_pri_, "ninv_fbl")
+        
 
         has_T = ('tt' in self.cls_filt)
         has_E = ('ee' in self.cls_filt)

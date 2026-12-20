@@ -161,6 +161,7 @@ class DELENSALOT_QErec(DELENSALOT_Concept):
         lm_max_qlm (type):          maximum multipole `\ell` and m to reconstruct the lensing potential
         cl_analysis (bool):         If tru, performs lensing power spectrum analysis
         blt_pert (bool):            If True, delensing is performed perurbitivly (recommended)
+        derotate (bool or tuple): True or (lmin, lmax): QE on the data derotated by the pseudo-EB angle (own QE folder); alpha-hat is added back as beta_00
     
     """
     tasks =                 attr.field(default=DEFAULT_NotAValue)
@@ -171,6 +172,7 @@ class DELENSALOT_QErec(DELENSALOT_Concept):
     cg_tol =                attr.field(default=DEFAULT_NotAValue)
     subtract_QE_meanfield = attr.field(default=DEFAULT_NotAValue)
     qmflm_fns =             attr.field(default=None)
+    derotate =              attr.field(default=DEFAULT_NotAValue)
 
 
 @attr.s

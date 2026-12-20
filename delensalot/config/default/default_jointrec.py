@@ -141,6 +141,9 @@ DL_DEFAULT = {
         'soltn_cond': lambda it: True,
         "use_QE_starting_point": True,
         "use_QE_for_lowL": False,
+        # quasi-Newton step length per L (curvature.Base): None = STEPPER_DEFAULT there (0.3 at all L), or
+        # {'a':, 'b':, 'xa':, 'xb':, 'scale':} for all secondaries, with optional per-secondary overrides {'lensing': {...}}
+        'curvature_desc': {'stepper': None},
     },
     'noisemodel': {
         'spatial_type': 'isotropic',

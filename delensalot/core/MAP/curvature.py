@@ -48,14 +48,26 @@ class harmonicbump(nrstep):
 
     @staticmethod
     def bp(x, xa, a, xb, b, scale=50):
-            """Bump function with f(xa) = a and f(xb) =  b with transition at midpoint over scale scale
+            """Bump function with f(xa) = a and f(xb) = b exactly, transition at the midpoint over scale; flat beyond.
             """
+            if a == b:
+                return np.full(np.shape(x), float(a))
             x0 = (xa + xb) * 0.5
-            r = lambda x_: np.arctan(np.sign(b - a) * (x_ - x0) / scale) + np.sign(b - a) * np.pi * 0.5
-            return a + r(x) * (b - a) / r(xb)
+            r = lambda x_: np.arctan((np.asarray(x_, dtype=float) - x0) / scale)
+            f = a + (r(x) - r(xa)) * (b - a) / (r(xb) - r(xa))
+            return np.where(x <= xa, a, np.where(x >= xb, b, f))
             
+# step length of the quasi-Newton update, per L: harmonicbump from a (at L <= xa) to b (at L >= xb). Main branch used a = 0.5.
+STEPPER_DEFAULT = {
+    'fullsky': {'a': 0.3, 'b': 0.299, 'xa': 400, 'xb': 1500, 'scale': 50},
+    'masked':  {'a': 0.3, 'b': 0.299, 'xa': 400, 'xb': 1500, 'scale': 50},   # = full sky until a masked ramp is validated
+}
+STEPPER_KEYS = ('a', 'b', 'xa', 'xb', 'scale')
+
 class Base:
-    def __init__(self, gradient_lib, h0, bfgs_desc, libdir, sky_coverage):
+    def __init__(self, gradient_lib, h0, bfgs_desc, libdir, sky_coverage, stepper_desc=None):
+        """stepper_desc: None (defaults above), or {'a':, 'b':, 'xa':, 'xb':, 'scale':} for all secondaries,
+        optionally with per-secondary overrides, e.g. {'a': 1.0, 'b': 1.0, 'birefringence': {'a': 0.3}}."""
         self.ID = "curvature"
         self.gradient_lib = gradient_lib
         self.field = MAP_field.Curvature(
@@ -106,9 +118,14 @@ class Base:
         bfgs_desc.update({'subs_layout': subs_layout})
         self.bfgs_h = bfgs.BFGSHessian(self.h0, **bfgs_desc)
         
-        setting_hb = setting_masked if sky_coverage == "masked" else setting_fullsky
-        setting_hb = setting_fullsky # NOTE need to manually set this for now
-        self.stepper = {sub.ID: harmonicbump(**setting_hb(sub),) for sub in self.gradient_lib.subs}
+        self.stepper = {}
+        for sub in self.gradient_lib.subs:
+            d = dict(STEPPER_DEFAULT['masked' if sky_coverage == 'masked' else 'fullsky'])
+            if stepper_desc is not None:
+                d.update({k: v for k, v in stepper_desc.items() if k in STEPPER_KEYS})
+                d.update(stepper_desc.get(sub.ID, {}))
+            self.stepper[sub.ID] = harmonicbump(sub.LM_max[0], sub.LM_max[1], **d)
+            log.info(f'stepper {sub.ID}: {d}')
 
         self.iprior_list = np.diagonal(self.gradient_lib.ipriormatrix).T
         self.dot_op = bfgs_desc.get('dot_op', np.sum)

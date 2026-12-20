@@ -393,6 +393,58 @@ class DataContainer:
         if not hasattr(self, '_footprint'):
             self._footprint = self.noise_model.footprint
         return self._footprint
+
+class DerotatedData:
+    """View of a DataContainer for the QE only: Q/U rotated by -alpha-hat, alpha-hat from the pseudo-EB of the (masked) data.
+    Removes the rotation-induced B before the lensing QE (no fake phi-hat from B = 2 alpha0 E). The QE handler adds alpha-hat back
+    as the birefringence monopole (derot_monopole). Everything else is forwarded to the wrapped DataContainer."""
+    def __init__(self, data_container, libdir, ell_range=(100, 1000)):
+        self._dc = data_container
+        self.derot_libdir = libdir
+        self.derot_ell = tuple(ell_range)
+        os.makedirs(libdir, exist_ok=True)
+
+    def __getattr__(self, name):
+        return getattr(self._dc, name)
+
+    @staticmethod
+    def _rotate_qu(qu, ang):
+        # (Q + iU) -> exp(2i ang) (Q + iU), pixel-wise: exact for a uniform angle, commutes with the mask
+        c, s = np.cos(2. * ang), np.sin(2. * ang)
+        return np.array([c * qu[0] - s * qu[1], s * qu[0] + c * qu[1]])
+
+    def _pseudo_eb_angle(self, qu):
+        lmax = min(self.derot_ell[1] + 200, 3 * hp.npix2nside(qu[0].size) - 1)
+        e, b = hp.map2alm_spin([qu[0], qu[1]], 2, lmax=lmax)
+        l = np.arange(lmax + 1); w = 2 * l + 1; sel = (l >= self.derot_ell[0]) & (l <= self.derot_ell[1])
+        return 0.25 * np.arctan2(2. * np.sum((w * hp.alm2cl(e, b))[sel]), np.sum((w * (hp.alm2cl(e) - hp.alm2cl(b)))[sel]))
+
+    def alpha_hat(self, idx):
+        """(alpha-hat [rad], sign of the derotation) for sim idx; the sign is the one that brings the pseudo-EB angle to ~0"""
+        fn = opj(self.derot_libdir, f'alpha_hat_{idx}.npy')
+        if not os.path.exists(fn):
+            qu = np.array(self._dc.get_sim_pmap(idx), dtype=float)
+            a = self._pseudo_eb_angle(qu)
+            after = {s: abs(self._pseudo_eb_angle(self._rotate_qu(qu, -s * a))) for s in (1, -1)}
+            sgn = min(after, key=after.get)
+            log.info(f'derotation sim {idx}: alpha-hat {np.degrees(a):+.4f} deg, sign {sgn:+d}, after {np.degrees(after[sgn]):+.5f} deg '
+                     f'(other sign {np.degrees(after[-sgn]):+.4f} deg)')
+            tmp = fn[:-4] + f'_tmp{os.getpid()}.npy'
+            np.save(tmp, np.array([a, sgn])); os.replace(tmp, fn)
+        a, sgn = np.load(fn)
+        return float(a), int(sgn)
+
+    def get_sim_pmap(self, idx):
+        a, sgn = self.alpha_hat(idx)
+        return self._rotate_qu(np.array(self._dc.get_sim_pmap(idx), dtype=float), -sgn * a)
+
+    def derot_monopole(self, idx):
+        """what the derotation removed, as the beta (0,0) alm [rad sqrt(4 pi)]"""
+        return self.alpha_hat(idx)[0] * np.sqrt(4. * np.pi)
+
+    def hashdict(self):
+        return {**self._dc.hashdict(), 'derotate_ell': self.derot_ell}
+    
 class QEScheduler:
     """Quadratic estimate lensing reconstruction Job. Performs tasks such as lensing reconstruction, mean-field calculation, and B-lensing template calculation.
     """

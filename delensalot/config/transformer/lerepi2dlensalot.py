@@ -20,7 +20,7 @@ from lenspyx.lensing import get_geom
 from delensalot.sims.data_source import DataSource
 
 from delensalot.core.helper import utils_plancklens
-from delensalot.core.job_handler import OBDBuilder, DataContainer, QEScheduler, MAPScheduler#, MapDelenser, PhiAnalyser
+from delensalot.core.job_handler import OBDBuilder, DataContainer, DerotatedData, QEScheduler, MAPScheduler#, MapDelenser, PhiAnalyser
 from delensalot.core.MAP import curvature, operator
 from delensalot.core.MAP.filter import Filter_3d as Filter
 from delensalot.core.MAP.handler import Likelihood, Minimizer
@@ -488,6 +488,10 @@ class l2delensalotjob_Transformer(l2base_Transformer):
             else:
                 est_key_loc = cf.analysis.estimator_key
             keystring = est_key_loc if len(est_key_loc) == 1 else '_'+est_key_loc.split('_')[-1] if "_" in est_key_loc else est_key_loc[-2:]
+            _dr = cf.qerec.derotate
+            derot_ell = (100, 1000) if _dr is True else (tuple(_dr) if isinstance(_dr, (tuple, list)) else None)
+            if derot_ell is not None:
+                keystring = keystring + '_derot'
             QE_filterqest_desc = {
                 "TP_strategy": dl.TP_strategy, # TODO this could be a different value for each secondary
                 "libdir": opj(get_TEMP_dir(cf), 'QE', keystring),
@@ -528,7 +532,7 @@ class l2delensalotjob_Transformer(l2base_Transformer):
             ret = {
                 "QE_searchs_desc": QE_searchs_desc,
                 "QE_job_desc": QE_job_desc,
-                'data_container': self.build_datacontainer(cf),
+                'data_container': (DerotatedData(self.build_datacontainer(cf), opj(get_TEMP_dir(cf), 'QE', keystring, 'derot'), derot_ell) if derot_ell is not None else self.build_datacontainer(cf)),
             }
             return ret
         return QEScheduler(**extract())
@@ -575,6 +579,8 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 "chain_descr": build_chain_descr(dl, cf)(dl.lm_max_pri[0], cf.maprec.cg_tol),
                 "cls_filt": build_cls_filt(dl),
                 "sht_tr": dl.sht_tr,
+                "precond_taper": (cf.maprec.filter_desc if isinstance(cf.maprec.filter_desc, dict) else {}).get('precond_taper', None),
+                "clpp": dl.cls_unl.get('pp', None),
             }
             wfivf_filter = Filter(MAP_wfivf_desc)
 

@@ -108,6 +108,9 @@ class Base:
             klm[0] -= m00                   # NOTE Gaussian prior with a mean: Wiener-filter around the mean
             almxfl(klm, WF, Lmax, True) # Wiener-filter QE
             klm[0] += m00
+            _derot = getattr(self.fq.data_container, 'derot_monopole', None)
+            if _derot is not None and self.secondary.ID == 'birefringence' and component == 'f':
+                klm[0] += _derot(idx)       # NOTE derotated QE: add back the uniform rotation removed from the data
             almxfl(klm, self.active(component, Lmax + 1), Lmax, True)
             self.secondary.cache_klm(np.atleast_2d(klm), idx, component)
         return self.secondary.get_est(idx, component, scale)
