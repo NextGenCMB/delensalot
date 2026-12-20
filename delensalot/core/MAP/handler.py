@@ -293,7 +293,7 @@ class Minimizer:
 
 class Likelihood:
     Lfsky = 0
-    def __init__(self, data_container, gradient_lib, libdir, QE_searchs, stepper_desc=None):
+    def __init__(self, data_container, gradient_lib, libdir, QE_searchs, stepper_desc=None, null_desc=None):
         self.data = None
         self.data_container = data_container # TODO looks like this can be removed
         self.libdir = libdir
@@ -328,6 +328,7 @@ class Likelihood:
         curvature_desc['h0'] = self.build_full_h0(use='unl', diagonal_only=False, curvature_scale='k')
         curvature_desc['sky_coverage'] = self.gradient_lib.wfivf_filter.sky_coverage
         curvature_desc['stepper_desc'] = stepper_desc       # maprec.curvature_desc['stepper']; None = curvature.STEPPER_DEFAULT
+        curvature_desc['null_desc'] = null_desc             # maprec.curvature_desc['null']; None = no nulling
         self.curvature_lib: curvature.Base = curvature.Base(self.gradient_lib, **curvature_desc)
         
 

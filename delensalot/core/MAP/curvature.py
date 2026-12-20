@@ -1,4 +1,4 @@
-import logging
+import logging, os, json
 log = logging.getLogger(__name__)
 from logdecorator import log_on_start, log_on_end
 
@@ -64,10 +64,28 @@ STEPPER_DEFAULT = {
 }
 STEPPER_KEYS = ('a', 'b', 'xa', 'xb', 'scale')
 
+def _embed_alm(src, LM_src, LM_dst):
+    """alm from layout LM_src = (lmax, mmax) into layout LM_dst; zeros where the source has no (l, m)"""
+    out = np.zeros(Alm.getsize(*LM_dst), dtype=complex)
+    lmax, mmax = min(LM_src[0], LM_dst[0]), min(LM_src[1], LM_dst[1])
+    for m in range(mmax + 1):
+        out[Alm.getidx(LM_dst[0], m, m):Alm.getidx(LM_dst[0], lmax, m) + 1] = src[Alm.getidx(LM_src[0], m, m):Alm.getidx(LM_src[0], lmax, m) + 1]
+    return out
+
+def load_null_file(fn):
+    """null-direction file: {'<secondary>.<component>': (V (n_dir, alm size), (Lmax, Mmax))}, meta (dict)"""
+    z = np.load(fn, allow_pickle=False)
+    comps = {str(c): (z[f'v__{c}'], tuple(int(x) for x in z[f'LM__{c}'])) for c in z['components']}
+    return comps, json.loads(str(z['meta'])) if 'meta' in z.files else {}
+
 class Base:
-    def __init__(self, gradient_lib, h0, bfgs_desc, libdir, sky_coverage, stepper_desc=None):
+    def __init__(self, gradient_lib, h0, bfgs_desc, libdir, sky_coverage, stepper_desc=None, null_desc=None):
         """stepper_desc: None (defaults above), or {'a':, 'b':, 'xa':, 'xb':, 'scale':} for all secondaries,
-        optionally with per-secondary overrides, e.g. {'a': 1.0, 'b': 1.0, 'birefringence': {'a': 0.3}}."""
+        optionally with per-secondary overrides, e.g. {'a': 1.0, 'b': 1.0, 'birefringence': {'a': 0.3}}.
+        Per secondary also 'boost00': step length of the (L, M) = (0, 0) coefficient at iteration 1 only,
+        e.g. {'a': 0.6, 'b': 0.6, 'birefringence': {'boost00': 1.0}} (first-step monopole boost).
+        null_desc: None, or {'file': <null-direction npz>, 'n_dir': n (optional, default all)}: projected quasi-Newton,
+        the directions are removed from the gradient, every new y and the step (see load_null_file for the format)."""
         self.ID = "curvature"
         self.gradient_lib = gradient_lib
         self.field = MAP_field.Curvature(
@@ -118,17 +136,37 @@ class Base:
         bfgs_desc.update({'subs_layout': subs_layout})
         self.bfgs_h = bfgs.BFGSHessian(self.h0, **bfgs_desc)
         
-        self.stepper = {}
+        self.stepper, self.boost00 = {}, {}
         for sub in self.gradient_lib.subs:
             d = dict(STEPPER_DEFAULT['masked' if sky_coverage == 'masked' else 'fullsky'])
             if stepper_desc is not None:
                 d.update({k: v for k, v in stepper_desc.items() if k in STEPPER_KEYS})
                 d.update(stepper_desc.get(sub.ID, {}))
+            self.boost00[sub.ID] = d.pop('boost00', None)
             self.stepper[sub.ID] = harmonicbump(sub.LM_max[0], sub.LM_max[1], **d)
-            log.info(f'stepper {sub.ID}: {d}')
+            log.info(f'stepper {sub.ID}: {d}' + (f', boost00 {self.boost00[sub.ID]} at iteration 1' if self.boost00[sub.ID] is not None else ''))
 
         self.iprior_list = np.diagonal(self.gradient_lib.ipriormatrix).T
         self.dot_op = bfgs_desc.get('dot_op', np.sum)
+
+        # NOTE null directions: embedded into this run's layout by component name, orthonormalised in the BFGS dot product
+        self.null_V = []
+        if null_desc is not None:
+            comps, meta = load_null_file(null_desc['file'])
+            names = [f'{sub.ID}.{comp}' for sub in self.gradient_lib.subs for comp in sub.gfield.component]
+            n_dir = null_desc.get('n_dir', None) or min(V.shape[0] for V, _ in comps.values())
+            for j in range(n_dir):
+                v = np.zeros(self.comp_slices[-1][1], dtype=complex)
+                for name, (a, b, LM) in zip(names, self.comp_slices):
+                    if name in comps:
+                        v[a:b] = _embed_alm(comps[name][0][j], comps[name][1], LM)
+                for u in self.null_V:
+                    v = v - u * self.bfgs_h.dot_op(u, v)
+                self.null_V.append(v / np.sqrt(self.bfgs_h.dot_op(v, v)))
+            dropped = [c for c in comps if c not in names]
+            log.info(f"null: {n_dir} directions from {os.path.basename(null_desc['file'])}, components {[c for c in names if c in comps]}" + (f", not in this run: {dropped}" if dropped else '') + f", meta {meta}")
+
+    def _pinv_per_L(self, A3, rcond=1e-12):
 
     def _pinv_per_L(self, A3, rcond=1e-12):
         n = A3.shape[0]
@@ -143,28 +181,45 @@ class Base:
         self.field.cache(incr, it=it, type='sk')
 
 
+    def _project(self, x):
+        """P x = x - sum_j v_j <v_j, x> (orthonormal v_j); identity without null directions"""
+        for v in self.null_V:
+            x = x - v * self.bfgs_h.dot_op(v, x)
+        return x
+
+
     def add_yvector(self, gtot, gprev, it):
+        gtot, gprev = self._project(gtot), self._project(gprev)
         self.field.cache(gtot-gprev, it=it, type='yk')
 
 
-    def step(self, klms):
+    def step(self, klms, it=0):
         N = 0
         for sub in self.gradient_lib.subs:
             for compi, comp in enumerate(sub.gfield.component):
                 size = Alm.getsize(*sub.LM_max)
-                klms[N:N+size] = self.stepper[sub.ID].build_incr(klms[N:N+size], 0)
+                klms[N:N+size] = self.stepper[sub.ID].build_incr(klms[N:N+size], it)
+                s00 = self.boost00.get(sub.ID)
+                if s00 is not None and it == 1:     # NOTE first-step monopole boost: step length s00 for (L, M) = (0, 0), iteration 1 only
+                    st = self.stepper[sub.ID]
+                    klms[N] *= s00 / (st.steplen(it, None)[0] * st.filt[0])
                 N += size
+        if self.null_V:
+            klms[:] = self._project(klms)     # NOTE in place: get_increment caches the array it passed in
         return klms
 
 
     def get_increment(self, gtot, it):
+        if self.null_V:
+            log.info(f'null it {it}: gradient along v = {[float(np.real(self.bfgs_h.dot_op(v, gtot))) for v in self.null_V]}')
+            gtot = self._project(gtot)
         ctx, isnew = get_computation_context()
         idx, idx2 = ctx.idx, ctx.idx2 or ctx.idx
         if not self.field.is_cached(it, 'sk'):
             for it_ in range(1,it):
                 self.bfgs_h.add_ys(self.field.fns['yk'].format(idx=idx, idx2=idx2, it=it_+1, itm1=it_), self.field.fns['sk'].format(idx=idx, idx2=idx2, it=it_, itm1=it_-1), it_-1)
             gnew = self.bfgs_h.get_mHkgk(gtot, it-1)
-            self.step(gnew)
+            self.step(gnew, it)
             self.field.cache(gnew, it, 'sk')
         return self.field.get_field(it, 'sk')
 

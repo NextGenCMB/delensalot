@@ -614,6 +614,8 @@ class l2delensalotjob_Transformer(l2base_Transformer):
                 "gradient_lib": gradient,
                 "libdir": libdir,
                 "QE_searchs": QE_searchs,
+                "stepper_desc": (cf.maprec.curvature_desc if isinstance(cf.maprec.curvature_desc, dict) else {}).get('stepper', None),
+                "null_desc": (cf.maprec.curvature_desc if isinstance(cf.maprec.curvature_desc, dict) else {}).get('null', None),
             }
             likelihood = Likelihood(**MAP_likelihood_desc)
 
