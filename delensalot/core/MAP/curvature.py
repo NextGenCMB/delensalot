@@ -167,8 +167,6 @@ class Base:
             log.info(f"null: {n_dir} directions from {os.path.basename(null_desc['file'])}, components {[c for c in names if c in comps]}" + (f", not in this run: {dropped}" if dropped else '') + f", meta {meta}")
 
     def _pinv_per_L(self, A3, rcond=1e-12):
-
-    def _pinv_per_L(self, A3, rcond=1e-12):
         n = A3.shape[0]
         Lmax = A3.shape[-1] - 1
         B3 = np.zeros_like(A3)
