@@ -151,7 +151,12 @@ class Base:
             return mf_qlm
         else:
             mf_qlm = np.atleast_2d(self.qlms.get_sim_qlm_mf(self.estimator_key[component], idxs))
-            mf_qlm = (mf_qlm - self.get_qlm(idx, component)/len(idxs))*(len(idxs)/(len(idxs)-1))
+            if idx in idxs:                                  # leave-one-out only for a sim that is in the mean-field set
+                mf_qlm = (mf_qlm - self.get_qlm(idx, component)/len(idxs))*(len(idxs)/(len(idxs)-1))
+            mf_Lmax = getattr(self, 'mf_Lmax', None)         # few mean-field sims: keep only L <= mf_Lmax (calibrate_null.py)
+            if mf_Lmax is not None:
+                Lmax = Alm.getlmax(mf_qlm.shape[-1], None)
+                almxfl_nd(mf_qlm, (np.arange(Lmax + 1) <= mf_Lmax).astype(float), Lmax, True)
             return mf_qlm
 
 
