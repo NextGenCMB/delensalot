@@ -180,6 +180,8 @@ class BFGSHessian(object):
             # s0, y0 = self.s(0), self.y(0)
             si, yi = self.s(i), self.y(i)
             sy = self.dot_op(si, yi)
+            if sy <= 0 or not np.isfinite(sy):          # same pair rule as the forward pass
+                continue
             alpha_i = rho(i) * self.dot_op(si, q)
             q -= alpha_i * yi
             self._save_alpha(alpha_i, i)
