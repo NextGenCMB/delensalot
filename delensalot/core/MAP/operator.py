@@ -411,7 +411,7 @@ class Beam:
         self.transferfunction = [
             operator_desc['transferfunction']['t'][:self.lm_max[0]+1] if self.data_key in ['tp', 'tt'] else np.zeros(shape=self.lm_max[0]+1),
             operator_desc['transferfunction']['e'][:self.lm_max[0]+1] if self.data_key in ['p', 'ee', 'eb', 'tp'] else np.zeros(shape=self.lm_max[0]+1),
-            operator_desc['transferfunction']['b'][:self.lm_max[0]+1] if self.data_key in ['p', 'ee', 'eb', 'tp'] else np.zeros(shape=self.lm_max[0]+1),]
+            operator_desc['transferfunction']['b'][:self.lm_max[0]+1] if self.data_key in ['p', 'eb', 'tp'] else np.zeros(shape=self.lm_max[0]+1),]
         self.tebl2idx = {'t':0, 'e': 1, 'b': 2}
         self.idx2tebl = {v: k for k, v in self.tebl2idx.items()}
         self.is_adjoint = False
@@ -463,7 +463,7 @@ class InverseNoiseVariance(Operator):
         n1 = lambda nlev_, on: np.full(lm_max[0] + 1, (180 * 60 / np.pi / nlev_) ** 2) if on else np.zeros(lm_max[0] + 1)
         self.n1tebl = [n1(noise_model.nlev_patch('T'), data_key in ['tp', 'tt']),
                        n1(noise_model.nlev_patch('P'), data_key in ['p', 'ee', 'eb', 'tp']),
-                       n1(noise_model.nlev_patch('P'), data_key in ['p', 'ee', 'eb', 'tp'])]
+                       n1(noise_model.nlev_patch('P'), data_key in ['p', 'eb', 'tp'])]
         self.template = None
 
     @log_on_start(logging.DEBUG, "InverseNoiseVariance", logger=log)

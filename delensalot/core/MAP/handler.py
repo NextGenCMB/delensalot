@@ -25,7 +25,7 @@ def _resp_project(QE, src, RG, RC, RGC, RCG, Lmax):
     RGC = np.asarray(RGC)[:Lmax+1]
     RCG = np.asarray(RCG)[:Lmax+1]
 
-    if QE in ("p", "p_p", "p_eb", "p_be", "p_ee", "ptt"):
+    if QE in ("p", "p_p", "p_eb", "p_be", "p_ee", "pee", "ptt"):
         return RG if src == "p" else z
 
     if QE in ("x", "x_p", "x_eb", "x_be", "x_ee", "xtt"):
