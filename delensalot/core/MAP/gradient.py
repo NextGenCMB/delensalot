@@ -375,7 +375,7 @@ class LensingGradientSub(GradSub):
                 tonly = np.copy(wflm)
                 tonly[1:] *= 0
                 buff_gtmap = self.gradient_operator.act(tonly, spin=1)
-                gc_r_ = buff_gtmap * irestmap
+                gc_r_ = buff_gtmap[:2] * irestmap
             gcr = 0.
             gcr += gc_r if 'gc_r' in locals() else 0.
             gcr += gc_r_ if 'gc_r_' in locals() else 0.
